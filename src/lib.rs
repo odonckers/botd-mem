@@ -1,12 +1,15 @@
-//! botmemd, the memory server that ships with botd. It keeps each memory
-//! as a Markdown file, fills Priming's layers from them, and serves the
+//! botd-mem, the memory server botd uses by default. It keeps each memory
+//! as a Markdown file, fills Priming's layers from them, and serves botd's
 //! memory protocol on an owner-only Unix socket with `botd-memory-server`.
-//! See `docs/botmemd.md` and `docs/specs/memory.md`.
 
+pub mod cli;
+pub mod config;
 mod file;
 mod index;
 mod log;
+mod paths;
 pub mod priming;
+pub mod service;
 mod store;
 mod times;
 
@@ -19,7 +22,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use botd_config::{Location, XdgPaths};
 use botd_memory_server::body::{EditBody, ImportBody, RememberBody};
 use botd_memory_server::curation::{Exported, Imported, ListQuery, Page};
 pub use botd_memory_server::memory;
@@ -27,10 +29,12 @@ use botd_memory_server::{ApiError, BindError, Call, Server, ServerInfo, Socket};
 use uuid::Uuid;
 
 use crate::memory::{Memory, Mind};
+pub use crate::paths::Layout;
 use crate::priming::{Layers, PrimeRequest};
 use crate::store::Store;
 
-/// How botmemd fills a priming: the `[botmemd]` table of `config.toml`.
+/// How botd-mem fills a priming: the `[priming]` table of its
+/// `config.toml`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// Percent of weight each fresh citation adds to a match.
@@ -42,44 +46,9 @@ pub struct Settings {
     pub search_chars: usize,
 }
 
-impl From<&botd_config::schema::Botmemd> for Settings {
-    fn from(table: &botd_config::schema::Botmemd) -> Self {
-        Self {
-            citation_weight: table.citation_weight.get(),
-            citation_half_life: table.citation_half_life.get(),
-            recent_window: table.recent_window.get(),
-            due_window: table.due_window.get(),
-            search_chars: usize::from(table.search_chars),
-        }
-    }
-}
-
-/// Where botmemd keeps everything.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Layout {
-    /// One folder per mind.
-    pub minds: PathBuf,
-    /// `primings.jsonl`.
-    pub log: PathBuf,
-    /// `index.db`, the search index.
-    pub index: PathBuf,
-    pub socket: PathBuf,
-}
-
-impl Layout {
-    pub fn new(paths: &XdgPaths) -> Self {
-        Self {
-            minds: paths.path(Location::MemoryMinds),
-            log: paths.path(Location::MemoryLog).join("primings.jsonl"),
-            index: paths.path(Location::MemoryIndex).join("index.db"),
-            socket: paths.path(Location::MemorySocket),
-        }
-    }
-}
-
 #[derive(Debug)]
 pub enum StartError {
-    /// Another botmemd answers on the socket.
+    /// Another botd-mem answers on the socket.
     AlreadyRunning {
         socket: PathBuf,
     },
@@ -93,7 +62,7 @@ impl fmt::Display for StartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AlreadyRunning { socket } => {
-                write!(f, "another botmemd is serving on {}", socket.display())
+                write!(f, "another botd-mem is serving on {}", socket.display())
             }
             Self::Io { doing, error } => write!(f, "{doing}: {error}"),
         }
@@ -118,7 +87,7 @@ fn failed(doing: impl fmt::Display) -> impl FnOnce(io::Error) -> StartError {
     }
 }
 
-/// A started botmemd: the index is open and the socket bound.
+/// A started botd-mem: the index is open and the socket bound.
 pub struct Daemon {
     socket: Socket,
     store: Store,
@@ -126,9 +95,9 @@ pub struct Daemon {
 
 impl Daemon {
     /// Binds the socket, readable and writable by its owner only, and opens
-    /// the index. A socket that takes no connection is a dead botmemd's
-    /// and is replaced; one that takes a connection means botmemd is
-    /// running, as `botd status` reads it, and is refused.
+    /// the index. A socket that takes no connection is a dead server's
+    /// and is replaced; one that takes a connection means botd-mem is
+    /// running and is refused.
     /// Call it inside a Tokio runtime.
     pub fn start(layout: &Layout, settings: Settings) -> Result<Self, StartError> {
         let socket = Socket::bind(&layout.socket)?;
@@ -147,25 +116,25 @@ impl Daemon {
     /// Serves until `shutdown` completes, then removes the socket.
     pub async fn run(self, shutdown: impl Future<Output = ()>) {
         let info = ServerInfo {
-            name: "botmemd",
+            name: "botd-mem",
             version: env!("CARGO_PKG_VERSION"),
             policy_version: priming::POLICY_VERSION,
         };
-        botd_memory_server::serve(Botmemd(Mutex::new(self.store)), info, self.socket, shutdown)
+        botd_memory_server::serve(BotdMem(Mutex::new(self.store)), info, self.socket, shutdown)
             .await;
     }
 }
 
 /// The store as a memory server: one call at a time.
-struct Botmemd(Mutex<Store>);
+struct BotdMem(Mutex<Store>);
 
-impl Botmemd {
+impl BotdMem {
     fn store(&self) -> MutexGuard<'_, Store> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-impl Server for Botmemd {
+impl Server for BotdMem {
     const CALLS: &'static [Call] = &Call::ALL;
 
     fn prime(&self, agent: &Mind, request: &PrimeRequest) -> Result<Layers, ApiError> {
@@ -206,7 +175,7 @@ impl Server for Botmemd {
 }
 
 /// Creates `dir` readable only by its owner, or narrows an existing one.
-pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
+pub fn private_dir(dir: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }

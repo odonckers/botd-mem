@@ -1,0 +1,24 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-mem-service 1 "" botd-mem "botd-mem manual"
+.SH NAME
+botd\-mem\-service \- Install or remove botd\-mem\*(Aqs user service
+.SH SYNOPSIS
+\fBbotd\-mem service\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Install or remove botd\-mem\*(Aqs user service
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+botd\-mem\-service\-install(1)
+Register `botd\-mem serve` as a user service: a systemd user unit on Linux, a launchd agent on macOS. Removes botmemd\*(Aqs service if it is installed. Prints how to start it
+.TP
+botd\-mem\-service\-uninstall(1)
+Stop botd\-mem\*(Aqs user service and remove it
+.SH "SEE ALSO"
+.BR botd\-mem (1)
+.PP
+The documentation at https://mem.botd.sh.

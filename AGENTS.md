@@ -1,0 +1,20 @@
+# botd-mem
+
+Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the rules every odonckers repository shares. This file adds only this project's own.
+
+botd-mem is the memory server [botd](https://github.com/odonckers/botd) uses by default, built on botd's `botd-memory-server` package. Its place among the botd repositories is in botd's README, under Repositories.
+
+## Rules
+
+- Only the memory protocol, through `botd-memory-server`. No reading botd's files, database or configuration. The memory protocol and Priming are specified in botd (`docs/specs/`); a change a client could observe goes there first.
+- Its own paths under the name `botd-mem` (`src/paths.rs`) and its own `config.toml` (`src/config.rs`). Every key is documented in `README.md`, and an unknown key is an error.
+- Each memory is a Markdown file a person can read and edit. The index is a cache, built again from the files.
+- Ids and `POLICY_VERSION` keep the `botmemd` prefix from the old name, so existing memories keep their ids. Never change them.
+- No process of its own besides `botd-mem serve`, and no network: one owner-only Unix socket.
+
+## Commands
+
+- `cargo test`: unit tests, the socket tests in `tests/daemon.rs` and the manual page check.
+- `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`.
+- CI also runs botd's `bot memory check` against a real `botd-mem serve`, from the botd commit in `BOTD_REV` (`.github/workflows/ci.yml`).
+- The manual pages in `man/man1/` are generated from `src/cli.rs`; rewrite them with `BOTD_MEM_BLESS=1 cargo test --test man` after changing a command, an option or its doc comment.

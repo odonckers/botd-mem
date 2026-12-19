@@ -1,26 +1,45 @@
 [package]
-name = "botmemd"
-description = "botmemd, the memory server that ships with botd"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
-homepage.workspace = true
+name = "botd-mem"
+description = "botd-mem, the memory server botd uses by default: each memory a Markdown file"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+repository = "https://github.com/odonckers/botd-mem"
+homepage = "https://mem.botd.sh"
+readme = "README.md"
+keywords = ["botd", "memory", "priming", "agents"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "botd-mem"
+path = "src/main.rs"
 
 [dependencies]
-botd-config.workspace = true
-botd-memory-server.workspace = true
+# botd's memory server package, which serves the memory protocol. Pinned to
+# a botd commit until botd publishes it to crates.io.
+botd-memory-server = { git = "https://github.com/odonckers/botd", rev = "b48a8f12122965125790bcf33c39989a3c7ecd53" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
+rustix = { version = "1", features = ["process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 uuid = { version = "1.29.3", default-features = false, features = ["serde", "std", "v5", "v7"] }
 
 [dev-dependencies]
+clap_mangen = "0.3.4"
 tempfile = "3"
-tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync"] }
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"

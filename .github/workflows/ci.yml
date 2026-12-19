@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # The botd commit whose `bot memory check` botd-mem must pass. Raise it
+  # with the botd-memory-server pin in Cargo.toml.
+  BOTD_REV: b48a8f12122965125790bcf33c39989a3c7ecd53
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the toolchain and components pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  # The conformance check every memory server faces, run against a real
+  # botd-mem on its socket.
+  memory-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - name: install botd's check
+        run: cargo install --locked --git https://github.com/odonckers/botd --rev "$BOTD_REV" botd --bin bot --root "$RUNNER_TEMP/botd"
+      - name: check botd-mem
+        run: |
+          export HOME="$RUNNER_TEMP/home" XDG_RUNTIME_DIR=
+          mkdir -p "$HOME"
+          socket=$(target/debug/botd-mem paths | awk -F'\t' '$1 == "socket" { print $2 }')
+          target/debug/botd-mem serve &
+          for _ in $(seq 50); do [ -S "$socket" ] && break; sleep 0.1; done
+          "$RUNNER_TEMP/botd/bin/bot" memory check "$socket"

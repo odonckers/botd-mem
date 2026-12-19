@@ -1,7 +1,7 @@
 //! The memory block, against Priming 0.6-draft's own example.
 
-use botmemd::memory::{Kind, Mind, SourceType, WrittenBy};
-use botmemd::priming::{self, Item, Layer};
+use botd_mem::memory::{Kind, Mind, SourceType, WrittenBy};
+use botd_mem::priming::{self, Item, Layer};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;

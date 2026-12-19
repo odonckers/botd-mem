@@ -1,0 +1,36 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botd-mem 1 "" botd-mem "botd-mem manual"
+.SH NAME
+botd\-mem \- The memory server botd uses by default: each memory a Markdown file, served over botd\*(Aqs memory protocol on a Unix socket
+.SH SYNOPSIS
+\fBbotd\-mem\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+The memory server botd uses by default: each memory a Markdown file, served over botd\*(Aqs memory protocol on a Unix socket
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+botd\-mem\-serve(1)
+Serve in the foreground until SIGINT or SIGTERM. On its first start it moves botmemd\*(Aqs memories to botd\-mem\*(Aqs folders
+.TP
+botd\-mem\-service(1)
+Install or remove botd\-mem\*(Aqs user service
+.TP
+botd\-mem\-backup(1)
+Copy every mind and the priming log into a new folder
+.TP
+botd\-mem\-restore(1)
+Put back the minds and priming log a backup wrote. botd\-mem must not be running, and it must hold no memories yet
+.TP
+botd\-mem\-paths(1)
+Print where botd\-mem keeps its configuration, memories, log, index and socket
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://mem.botd.sh.

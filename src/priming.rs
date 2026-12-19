@@ -1,4 +1,4 @@
-//! How botmemd fills a priming. Priming's own bookkeeping, the block, refs
+//! How botd-mem fills a priming. Priming's own bookkeeping, the block, refs
 //! and hashes, is `botd_memory_server::priming`, re-exported here.
 //!
 //! Everything here is pure: the store hands in the memories of the agent's
@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::Settings;
 use crate::memory::{Kind, Memory, Mind};
 
+/// Named for botd-mem's old name. The policy is unchanged, so it is too.
 pub const POLICY_VERSION: &str = "botmemd.one-reader.v1";
 
 /// The common English words a search leaves out.

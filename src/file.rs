@@ -1,5 +1,5 @@
 //! The file format: TOML front matter between `+++` lines, then the
-//! content. Keys botmemd does not know are kept as they are.
+//! content. Keys botd-mem does not know are kept as they are.
 
 use serde_json::{Map, Number, Value as Json};
 use time::OffsetDateTime;
@@ -146,7 +146,7 @@ impl MemoryFile {
             Some(item) => item
                 .as_str()
                 .and_then(from_word)
-                .ok_or_else(|| unreadable("`source_type` is not a source botmemd knows."))?,
+                .ok_or_else(|| unreadable("`source_type` is not a source botd-mem knows."))?,
         };
         let written_by = match front.get("written_by") {
             None => WrittenBy::Person,
@@ -201,6 +201,8 @@ impl MemoryFile {
 }
 
 /// The id of a file that names none: stable for its path in its mind.
+/// The `botmemd:` prefix stays from botd-mem's old name, so ids made then
+/// never change.
 pub fn derived_id(mind: &Mind, name: &str) -> Uuid {
     Uuid::new_v5(
         &Uuid::NAMESPACE_URL,

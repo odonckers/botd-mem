@@ -1,4 +1,4 @@
-//! botmemd as a client sees it: every call goes through the real socket.
+//! botd-mem as a client sees it: every call goes through the real socket.
 
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -6,12 +6,11 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
-use botd_config::XdgPaths;
-use botmemd::{Daemon, Layout, Settings, StartError};
+use botd_mem::{Daemon, Layout, Settings, StartError};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-struct Botmemd {
+struct Mem {
     _home: tempfile::TempDir,
     layout: Layout,
     settings: Settings,
@@ -19,28 +18,20 @@ struct Botmemd {
     stop: Option<oneshot::Sender<()>>,
 }
 
-impl Botmemd {
+impl Mem {
     fn start() -> Self {
         let home = tempfile::tempdir().unwrap();
-        let paths = XdgPaths::resolve(home.path(), |_| None).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let config = botd_config::load(&botd_config::Sources {
-            paths: &paths,
-            project_root: None,
-            env: &[],
-            flags: &[],
-            key_names: None,
-        })
-        .unwrap();
-        let mut botmemd = Self {
+        let layout = Layout::resolve(home.path(), |_| None);
+        let mut mem = Self {
             _home: home,
-            layout: Layout::new(&paths),
-            settings: Settings::from(&config.config.botmemd),
+            layout,
+            settings: Settings::default(),
             runtime,
             stop: None,
         };
-        botmemd.restart();
-        botmemd
+        mem.restart();
+        mem
     }
 
     fn restart(&mut self) {
@@ -121,7 +112,7 @@ impl Botmemd {
     }
 }
 
-impl Drop for Botmemd {
+impl Drop for Mem {
     fn drop(&mut self) {
         self.stop();
     }
@@ -141,9 +132,9 @@ fn event(text: &str) -> Value {
 }
 
 #[test]
-fn the_socket_is_the_owners_alone_and_a_second_botmemd_is_refused() {
-    let botmemd = Botmemd::start();
-    let socket = &botmemd.layout.socket;
+fn the_socket_is_the_owners_alone_and_a_second_server_is_refused() {
+    let mem = Mem::start();
+    let socket = &mem.layout.socket;
     assert_eq!(
         fs::metadata(socket).unwrap().permissions().mode() & 0o777,
         0o600
@@ -154,20 +145,20 @@ fn the_socket_is_the_owners_alone_and_a_second_botmemd_is_refused() {
         0o700
     );
 
-    let _guard = botmemd.runtime.enter();
-    let second = Daemon::start(&botmemd.layout, botmemd.settings.clone());
+    let _guard = mem.runtime.enter();
+    let second = Daemon::start(&mem.layout, mem.settings.clone());
     assert!(matches!(second, Err(StartError::AlreadyRunning { .. })));
     assert!(UnixStream::connect(socket).is_ok());
 }
 
 #[test]
 fn capabilities_list_every_call_and_need_no_agent() {
-    let botmemd = Botmemd::start();
-    let (status, caps) = botmemd.call("GET", "/v1/capabilities", None, None);
+    let mem = Mem::start();
+    let (status, caps) = mem.call("GET", "/v1/capabilities", None, None);
     assert_eq!(status, 200);
     assert_eq!(caps["protocol"], "0.1");
     assert_eq!(caps["priming"], "0.6-draft");
-    assert_eq!(caps["server"]["name"], "botmemd");
+    assert_eq!(caps["server"]["name"], "botd-mem");
     assert_eq!(
         caps["calls"],
         json!([
@@ -178,8 +169,8 @@ fn capabilities_list_every_call_and_need_no_agent() {
 
 #[test]
 fn the_person_gets_no_priming_and_a_call_needs_a_valid_agent() {
-    let botmemd = Botmemd::start();
-    let (status, answer) = botmemd.call(
+    let mem = Mem::start();
+    let (status, answer) = mem.call(
         "POST",
         "/v1/prime",
         Some("person"),
@@ -187,7 +178,7 @@ fn the_person_gets_no_priming_and_a_call_needs_a_valid_agent() {
     );
     assert_eq!(status, 403);
     assert_eq!(answer["error"]["code"], "forbidden");
-    let (status, _) = botmemd.call(
+    let (status, _) = mem.call(
         "POST",
         "/v1/memories",
         Some("person"),
@@ -195,21 +186,21 @@ fn the_person_gets_no_priming_and_a_call_needs_a_valid_agent() {
     );
     assert_eq!(status, 403);
 
-    let (status, answer) = botmemd.call("GET", "/v1/memories", None, None);
+    let (status, answer) = mem.call("GET", "/v1/memories", None, None);
     assert_eq!(
         (status, answer["error"]["code"].as_str()),
         (400, Some("bad_request"))
     );
-    let (status, _) = botmemd.call("GET", "/v1/memories", Some("Scout"), None);
+    let (status, _) = mem.call("GET", "/v1/memories", Some("Scout"), None);
     assert_eq!(status, 400);
-    let (status, _) = botmemd.call("GET", "/v1/memories?mind=other", Some("scout"), None);
+    let (status, _) = mem.call("GET", "/v1/memories?mind=other", Some("scout"), None);
     assert_eq!(status, 403);
-    let (status, answer) = botmemd.call("GET", "/v1/nothing", Some("scout"), None);
+    let (status, answer) = mem.call("GET", "/v1/nothing", Some("scout"), None);
     assert_eq!(
         (status, answer["error"]["code"].as_str()),
         (404, Some("not_found"))
     );
-    let (status, _) = botmemd.call(
+    let (status, _) = mem.call(
         "POST",
         "/v1/memories",
         Some("scout"),
@@ -220,12 +211,12 @@ fn the_person_gets_no_priming_and_a_call_needs_a_valid_agent() {
 
 #[test]
 fn remember_writes_a_file_that_is_indexed_before_it_returns() {
-    let botmemd = Botmemd::start();
-    let id = botmemd.remember(
+    let mem = Mem::start();
+    let id = mem.remember(
         "scout",
         &json!({"content": "The orchard gate sticks.", "kind": "fact", "subject_ids": ["9d2f4a6b-8c0e-4b1d-a3f5-7e9c1b3d5f70"]}),
     );
-    let file = botmemd.mind("scout").join(format!("{id}.md"));
+    let file = mem.mind("scout").join(format!("{id}.md"));
     let text = fs::read_to_string(&file).unwrap();
     assert!(
         text.starts_with(&format!("+++\nid = \"{id}\"\nkind = \"fact\"\n")),
@@ -241,9 +232,9 @@ fn remember_writes_a_file_that_is_indexed_before_it_returns() {
         0o600
     );
 
-    let priming = botmemd.prime("scout", &event("Is the orchard gate fixed?"));
+    let priming = mem.prime("scout", &event("Is the orchard gate fixed?"));
     assert_eq!(ids(&priming["cued"]), std::slice::from_ref(&id));
-    let memory = botmemd.ok("GET", &format!("/v1/memories/{id}"), "scout", None);
+    let memory = mem.ok("GET", &format!("/v1/memories/{id}"), "scout", None);
     assert_eq!(memory["content"], "The orchard gate sticks.");
     assert_eq!(memory["mind"], "scout");
     assert_eq!(memory["written_by"], "agent");
@@ -251,12 +242,12 @@ fn remember_writes_a_file_that_is_indexed_before_it_returns() {
 
 #[test]
 fn a_hand_edit_is_what_the_next_priming_shows() {
-    let botmemd = Botmemd::start();
-    let id = botmemd.remember(
+    let mem = Mem::start();
+    let id = mem.remember(
         "scout",
         &json!({"content": "The orchard gate sticks.", "kind": "fact"}),
     );
-    let file = botmemd.mind("scout").join(format!("{id}.md"));
+    let file = mem.mind("scout").join(format!("{id}.md"));
     let text = fs::read_to_string(&file).unwrap();
     fs::write(
         &file,
@@ -264,93 +255,92 @@ fn a_hand_edit_is_what_the_next_priming_shows() {
     )
     .unwrap();
 
-    let priming = botmemd.prime("scout", &event("orchard"));
+    let priming = mem.prime("scout", &event("orchard"));
     let item = &priming["cued"]["items"][0];
     assert_eq!(item["id"], id.as_str());
     assert_eq!(item["content"], "The orchard gate was oiled.");
 
     // A file of the person's own, with no id, and one that does not parse.
     fs::write(
-        botmemd.mind("person").join("gate.md"),
+        mem.mind("person").join("gate.md"),
         "+++\nkind = \"fact\"\npinned = true\n+++\nThe orchard key hangs by the door.\n",
     )
     .unwrap();
-    fs::write(botmemd.mind("person").join("broken.md"), "no front matter").unwrap();
-    let priming = botmemd.prime("scout", &event("anything"));
+    fs::write(mem.mind("person").join("broken.md"), "no front matter").unwrap();
+    let priming = mem.prime("scout", &event("anything"));
     let standing = &priming["standing"]["items"][0];
     assert_eq!(standing["content"], "The orchard key hangs by the door.");
     assert_eq!(standing["source"]["source_type"], "user_stated");
     assert_eq!(standing["source"]["mind"], json!({"kind": "person"}));
-    let again = botmemd.prime("scout", &event("anything"));
+    let again = mem.prime("scout", &event("anything"));
     assert_eq!(
         again["standing"]["items"][0]["id"], standing["id"],
         "the derived id is stable"
     );
 
     fs::remove_file(&file).unwrap();
-    let priming = botmemd.prime("scout", &event("orchard"));
+    let priming = mem.prime("scout", &event("orchard"));
     assert!(!ids(&priming["cued"]).contains(&id));
 }
 
 #[test]
 fn a_deleted_index_is_rebuilt_from_the_files() {
-    let mut botmemd = Botmemd::start();
-    let id = botmemd.remember(
+    let mut mem = Mem::start();
+    let id = mem.remember(
         "scout",
         &json!({"content": "The orchard gate sticks.", "kind": "fact"}),
     );
 
-    fs::remove_file(&botmemd.layout.index).unwrap();
-    let priming = botmemd.prime("scout", &event("orchard"));
+    fs::remove_file(&mem.layout.index).unwrap();
+    let priming = mem.prime("scout", &event("orchard"));
     assert_eq!(
         ids(&priming["cued"]),
         std::slice::from_ref(&id),
         "deleted while running"
     );
-    assert!(botmemd.layout.index.exists());
+    assert!(mem.layout.index.exists());
 
-    botmemd.stop();
-    fs::remove_file(&botmemd.layout.index).unwrap();
-    botmemd.restart();
-    let priming = botmemd.prime("scout", &event("orchard"));
+    mem.stop();
+    fs::remove_file(&mem.layout.index).unwrap();
+    mem.restart();
+    let priming = mem.prime("scout", &event("orchard"));
     assert_eq!(ids(&priming["cued"]), [id], "deleted while stopped");
 }
 
 #[test]
 fn forget_moves_the_file_to_forgotten() {
-    let botmemd = Botmemd::start();
-    let id = botmemd.remember(
+    let mem = Mem::start();
+    let id = mem.remember(
         "scout",
         &json!({"content": "The orchard gate sticks.", "kind": "fact"}),
     );
-    let (status, body) = botmemd.call("DELETE", &format!("/v1/memories/{id}"), Some("scout"), None);
+    let (status, body) = mem.call("DELETE", &format!("/v1/memories/{id}"), Some("scout"), None);
     assert_eq!((status, body), (204, Value::Null));
-    assert!(!botmemd.mind("scout").join(format!("{id}.md")).exists());
+    assert!(!mem.mind("scout").join(format!("{id}.md")).exists());
     assert!(
-        botmemd
-            .mind("scout")
+        mem.mind("scout")
             .join(format!("forgotten/{id}.md"))
             .exists()
     );
 
-    let (status, answer) = botmemd.call("GET", &format!("/v1/memories/{id}"), Some("scout"), None);
+    let (status, answer) = mem.call("GET", &format!("/v1/memories/{id}"), Some("scout"), None);
     assert_eq!(
         (status, answer["error"]["code"].as_str()),
         (404, Some("not_found"))
     );
-    let list = botmemd.ok("GET", "/v1/memories", "scout", None);
+    let list = mem.ok("GET", "/v1/memories", "scout", None);
     assert_eq!(list["memories"], json!([]));
     assert_eq!(
-        ids(&botmemd.prime("scout", &event("orchard"))["cued"]),
+        ids(&mem.prime("scout", &event("orchard"))["cued"]),
         Vec::<String>::new()
     );
 }
 
 #[test]
 fn edit_and_pin_change_the_file_and_keep_what_they_do_not_touch() {
-    let botmemd = Botmemd::start();
-    let id = botmemd.remember("scout", &json!({"content": "Old text.", "kind": "fact"}));
-    let file = botmemd.mind("scout").join(format!("{id}.md"));
+    let mem = Mem::start();
+    let id = mem.remember("scout", &json!({"content": "Old text.", "kind": "fact"}));
+    let file = mem.mind("scout").join(format!("{id}.md"));
     let text = fs::read_to_string(&file).unwrap();
     fs::write(
         &file,
@@ -358,7 +348,7 @@ fn edit_and_pin_change_the_file_and_keep_what_they_do_not_touch() {
     )
     .unwrap();
 
-    let edited = botmemd.ok(
+    let edited = mem.ok(
         "PATCH",
         &format!("/v1/memories/{id}"),
         "scout",
@@ -369,9 +359,9 @@ fn edit_and_pin_change_the_file_and_keep_what_they_do_not_touch() {
     assert_eq!(edited["content"], "New text.");
     assert_eq!(edited["kind"], "intent");
     assert_eq!(edited["valid_to"], "2030-01-01T00:00:00Z");
-    let pinned = botmemd.ok("PUT", &format!("/v1/memories/{id}/pin"), "scout", None);
+    let pinned = mem.ok("PUT", &format!("/v1/memories/{id}/pin"), "scout", None);
     assert_eq!(pinned["pinned"], true);
-    let again = botmemd.ok("PUT", &format!("/v1/memories/{id}/pin"), "scout", None);
+    let again = mem.ok("PUT", &format!("/v1/memories/{id}/pin"), "scout", None);
     assert_eq!(
         again["updated_at"], pinned["updated_at"],
         "pinning twice changes nothing"
@@ -380,16 +370,16 @@ fn edit_and_pin_change_the_file_and_keep_what_they_do_not_touch() {
     assert!(text.contains("mood = \"calm\" # mine\n"), "{text}");
     assert!(text.ends_with("+++\nNew text.\n"), "{text}");
 
-    let cleared = botmemd.ok(
+    let cleared = mem.ok(
         "PATCH",
         &format!("/v1/memories/{id}"),
         "scout",
         Some(&json!({"valid_to": null})),
     );
     assert_eq!(cleared["valid_to"], Value::Null);
-    let unpinned = botmemd.ok("DELETE", &format!("/v1/memories/{id}/pin"), "scout", None);
+    let unpinned = mem.ok("DELETE", &format!("/v1/memories/{id}/pin"), "scout", None);
     assert_eq!(unpinned["pinned"], false);
-    let (status, _) = botmemd.call(
+    let (status, _) = mem.call(
         "PATCH",
         &format!("/v1/memories/{id}"),
         Some("scout"),
@@ -400,20 +390,20 @@ fn edit_and_pin_change_the_file_and_keep_what_they_do_not_touch() {
 
 #[test]
 fn list_pages_newest_first_and_searches_best_match_first() {
-    let botmemd = Botmemd::start();
-    let a = botmemd.remember(
+    let mem = Mem::start();
+    let a = mem.remember(
         "scout",
         &json!({"content": "Seed list one.", "kind": "fact"}),
     );
-    let b = botmemd.remember(
+    let b = mem.remember(
         "scout",
         &json!({"content": "Orchard notes.", "kind": "episode"}),
     );
-    let c = botmemd.remember(
+    let c = mem.remember(
         "scout",
         &json!({"content": "Seed seed seed list.", "kind": "fact"}),
     );
-    let page = botmemd.ok("GET", "/v1/memories?limit=2", "scout", None);
+    let page = mem.ok("GET", "/v1/memories?limit=2", "scout", None);
     let listed: Vec<&str> = page["memories"]
         .as_array()
         .unwrap()
@@ -422,7 +412,7 @@ fn list_pages_newest_first_and_searches_best_match_first() {
         .collect();
     assert_eq!(listed, [c.as_str(), b.as_str()]);
     let next = page["next"].as_str().unwrap();
-    let rest = botmemd.ok(
+    let rest = mem.ok(
         "GET",
         &format!("/v1/memories?limit=2&cursor={next}"),
         "scout",
@@ -431,9 +421,9 @@ fn list_pages_newest_first_and_searches_best_match_first() {
     assert_eq!(rest["memories"][0]["id"], a.as_str());
     assert_eq!(rest["next"], Value::Null);
 
-    let facts = botmemd.ok("GET", "/v1/memories?kind=episode", "scout", None);
+    let facts = mem.ok("GET", "/v1/memories?kind=episode", "scout", None);
     assert_eq!(facts["memories"].as_array().unwrap().len(), 1);
-    let found = botmemd.ok("GET", "/v1/memories?q=seed+list", "scout", None);
+    let found = mem.ok("GET", "/v1/memories?q=seed+list", "scout", None);
     let found: Vec<&str> = found["memories"]
         .as_array()
         .unwrap()
@@ -445,30 +435,30 @@ fn list_pages_newest_first_and_searches_best_match_first() {
 
 #[test]
 fn export_then_import_into_another_mind_is_idempotent() {
-    let botmemd = Botmemd::start();
-    botmemd.remember(
+    let mem = Mem::start();
+    mem.remember(
         "scout",
         &json!({"content": "The orchard gate sticks.", "kind": "fact"}),
     );
-    botmemd.remember(
+    mem.remember(
         "scout",
         &json!({"content": "Met Alice.", "kind": "episode", "payload": {"note": {"n": 1}}}),
     );
     fs::write(
-        botmemd.mind("scout").join("mine.md"),
+        mem.mind("scout").join("mine.md"),
         "+++\nkind = \"trait\"\n+++\nPatient.\n",
     )
     .unwrap();
 
-    let mut export = botmemd.ok("GET", "/v1/export", "scout", None);
+    let mut export = mem.ok("GET", "/v1/export", "scout", None);
     let files = export["files"].as_array_mut().unwrap();
     assert_eq!(files.len(), 3);
     files.push(json!({"path": "notes/draft.md", "content": "not a memory"}));
 
-    let first = botmemd.ok("POST", "/v1/import", "pip", Some(&export));
+    let first = mem.ok("POST", "/v1/import", "pip", Some(&export));
     assert_eq!(first["imported"], 3);
     assert_eq!(first["refused"][0]["path"], "notes/draft.md");
-    let pip = botmemd.mind("pip");
+    let pip = mem.mind("pip");
     let snapshot = |dir: &Path| {
         let mut files: Vec<(String, String)> = fs::read_dir(dir)
             .unwrap()
@@ -486,7 +476,7 @@ fn export_then_import_into_another_mind_is_idempotent() {
     };
     let after_first = snapshot(&pip);
     assert_eq!(after_first.len(), 3);
-    let second = botmemd.ok("POST", "/v1/import", "pip", Some(&export));
+    let second = mem.ok("POST", "/v1/import", "pip", Some(&export));
     assert_eq!(second["imported"], 3);
     assert_eq!(
         snapshot(&pip),
@@ -495,7 +485,7 @@ fn export_then_import_into_another_mind_is_idempotent() {
     );
 
     let mind_ids = |agent: &str| {
-        let mut ids: Vec<String> = botmemd.ok("GET", "/v1/memories", agent, None)["memories"]
+        let mut ids: Vec<String> = mem.ok("GET", "/v1/memories", agent, None)["memories"]
             .as_array()
             .unwrap()
             .iter()
@@ -512,14 +502,13 @@ fn export_then_import_into_another_mind_is_idempotent() {
         {"path": "a.md", "content": "+++\nid = \"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f\"\nkind = \"fact\"\n+++\nA\n"},
         {"path": "b.md", "content": "+++\nid = \"01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f\"\nkind = \"fact\"\n+++\nB\n"},
     ]});
-    let (status, answer) =
-        botmemd.call("POST", "/v1/import?mind=person", Some("pip"), Some(&twice));
+    let (status, answer) = mem.call("POST", "/v1/import?mind=person", Some("pip"), Some(&twice));
     assert_eq!(
         (status, answer["error"]["code"].as_str()),
         (409, Some("conflict"))
     );
     assert_eq!(
-        fs::read_dir(botmemd.mind("person")).unwrap().count(),
+        fs::read_dir(mem.mind("person")).unwrap().count(),
         0,
         "nothing was written"
     );
@@ -527,32 +516,32 @@ fn export_then_import_into_another_mind_is_idempotent() {
 
 #[test]
 fn standing_is_the_same_whatever_the_event_and_unchanged_when_its_hash_is_sent() {
-    let botmemd = Botmemd::start();
-    botmemd.remember(
+    let mem = Mem::start();
+    mem.remember(
         "scout",
         &json!({"content": "Speaks plainly.", "kind": "trait"}),
     );
-    botmemd.remember(
+    mem.remember(
         "scout",
         &json!({"content": "The orchard gate sticks.", "kind": "fact"}),
     );
-    let one = botmemd.prime("scout", &event("orchard gate"));
-    let two = botmemd.prime("scout", &event("something else entirely"));
+    let one = mem.prime("scout", &event("orchard gate"));
+    let two = mem.prime("scout", &event("something else entirely"));
     let text = one["standing"]["text"].as_str().unwrap();
     assert!(text.contains("Speaks plainly."));
     assert_eq!(one["standing"]["text"], two["standing"]["text"]);
     assert_eq!(one["standing"]["hash"], two["standing"]["hash"]);
-    assert_eq!(one["standing"]["hash"], botmemd::priming::sha256_hex(text));
+    assert_eq!(one["standing"]["hash"], botd_mem::priming::sha256_hex(text));
     assert_ne!(one["decision_id"], two["decision_id"]);
     let context = serde_json::to_string(&json!({
         "cued": one["cued"]["text"], "recent": one["recent"]["text"], "standing": text,
     }))
     .unwrap();
-    assert_eq!(one["context_hash"], botmemd::priming::sha256_hex(&context));
+    assert_eq!(one["context_hash"], botd_mem::priming::sha256_hex(&context));
     assert_eq!(one["policy_version"], "botmemd.one-reader.v1");
     assert_eq!(one["token_estimate"], "characters / 4, rounded up");
 
-    let cached = botmemd.prime(
+    let cached = mem.prime(
         "scout",
         &json!({"event": {"text": "orchard"}, "standing_hash": one["standing"]["hash"]}),
     );
@@ -560,7 +549,7 @@ fn standing_is_the_same_whatever_the_event_and_unchanged_when_its_hash_is_sent()
         cached["standing"],
         json!({"hash": one["standing"]["hash"], "unchanged": true})
     );
-    let stale = botmemd.prime(
+    let stale = mem.prime(
         "scout",
         &json!({"event": {"text": "orchard"}, "standing_hash": "old"}),
     );
@@ -568,7 +557,7 @@ fn standing_is_the_same_whatever_the_event_and_unchanged_when_its_hash_is_sent()
     assert_eq!(stale["standing"]["unchanged"], false);
 
     // The priming log holds the decision and its items, not the event.
-    let log = fs::read_to_string(&botmemd.layout.log).unwrap();
+    let log = fs::read_to_string(&mem.layout.log).unwrap();
     assert_eq!(log.lines().count(), 4);
     assert!(log.contains(one["decision_id"].as_str().unwrap()));
     assert!(!log.contains("something else entirely"));
@@ -590,20 +579,20 @@ fn item<'a>(layer: &'a Value, id: &str) -> &'a Value {
 
 #[test]
 fn budgets_leave_out_whole_memories() {
-    let botmemd = Botmemd::start();
+    let mem = Mem::start();
     let long = "word ".repeat(200);
     let ana = "9d2f4a6b-8c0e-4b1d-a3f5-7e9c1b3d5f70";
 
     // Standing: pinned oldest first, stopping at the first that does not fit.
     let pin = |content: &str| {
-        let id = botmemd.remember("scout", &json!({"content": content, "kind": "fact"}));
-        botmemd.ok("PUT", &format!("/v1/memories/{id}/pin"), "scout", None);
+        let id = mem.remember("scout", &json!({"content": content, "kind": "fact"}));
+        mem.ok("PUT", &format!("/v1/memories/{id}/pin"), "scout", None);
         id
     };
     let (s1, s2, s3) = (pin("Small one."), pin(&long), pin("Small two."));
     // Cued: about Ana, newest first, skipping what does not fit.
     let about = |content: &str| {
-        botmemd.remember(
+        mem.remember(
             "scout",
             &json!({"content": content, "kind": "fact", "subject_ids": [ana]}),
         )
@@ -615,21 +604,21 @@ fn budgets_leave_out_whole_memories() {
     );
     // Recent: the agent's episodes, newest first, skipping what does not fit.
     let episode =
-        |content: &str| botmemd.remember("scout", &json!({"content": content, "kind": "episode"}));
+        |content: &str| mem.remember("scout", &json!({"content": content, "kind": "episode"}));
     let (r1, r2, r3) = (
         episode("Spoke to Bo."),
         episode(&long),
         episode("Sent the list."),
     );
 
-    let all = botmemd.prime("scout", &json!({"event": {"text": "can you", "subject_ids": [ana]}, "budget": {"standing": 20000, "cued": 20000, "recent": 20000}}));
+    let all = mem.prime("scout", &json!({"event": {"text": "can you", "subject_ids": [ana]}, "budget": {"standing": 20000, "cued": 20000, "recent": 20000}}));
     let st = &all["standing"];
     let budget = json!({
         "standing": tokens(&[item(st, &s1), item(st, &s3)]),
         "cued": tokens(&[item(&all["cued"], &c1), item(&all["cued"], &c3)]),
         "recent": tokens(&[item(&all["recent"], &r1), item(&all["recent"], &r3)]),
     });
-    let priming = botmemd.prime(
+    let priming = mem.prime(
         "scout",
         &json!({"event": {"text": "can you", "subject_ids": [ana]}, "budget": budget}),
     );
@@ -665,7 +654,7 @@ fn budgets_leave_out_whole_memories() {
     }
     assert_eq!(item(&priming["cued"], &c3)["why"], "about_these_people");
 
-    let none = botmemd.prime(
+    let none = mem.prime(
         "scout",
         &json!({"event": {"text": "can you"}, "budget": {"standing": 0, "cued": 0, "recent": 0}}),
     );
@@ -675,16 +664,16 @@ fn budgets_leave_out_whole_memories() {
 
 #[test]
 fn an_overdue_intent_stays_and_is_marked() {
-    let botmemd = Botmemd::start();
-    let due = botmemd.remember(
+    let mem = Mem::start();
+    let due = mem.remember(
         "scout",
         &json!({"content": "Send Alice the seed list.", "kind": "intent", "valid_to": "2020-01-01T00:00:00Z"}),
     );
-    botmemd.remember(
+    mem.remember(
         "scout",
         &json!({"content": "The gate was locked.", "kind": "fact", "valid_to": "2020-01-01T00:00:00Z"}),
     );
-    let priming = botmemd.prime("scout", &event("gate"));
+    let priming = mem.prime("scout", &event("gate"));
     assert_eq!(
         ids(&priming["cued"]),
         Vec::<String>::new(),
@@ -702,16 +691,16 @@ fn an_overdue_intent_stays_and_is_marked() {
 
 #[test]
 fn a_cited_memory_outranks_an_equal_uncited_one() {
-    let botmemd = Botmemd::start();
-    let older = botmemd.remember(
+    let mem = Mem::start();
+    let older = mem.remember(
         "scout",
         &json!({"content": "orchard gate alpha", "kind": "fact"}),
     );
-    let newer = botmemd.remember(
+    let newer = mem.remember(
         "scout",
         &json!({"content": "orchard gate bravo", "kind": "fact"}),
     );
-    let before = botmemd.prime("scout", &event("orchard"));
+    let before = mem.prime("scout", &event("orchard"));
     assert_eq!(
         ids(&before["cued"]),
         [newer.clone(), older.clone()],
@@ -722,7 +711,7 @@ fn a_cited_memory_outranks_an_equal_uncited_one() {
         .as_str()
         .unwrap()
         .to_owned();
-    let episode = botmemd.remember(
+    let episode = mem.remember(
         "scout",
         &json!({
             "content": "Answered about the gate.",
@@ -731,18 +720,18 @@ fn a_cited_memory_outranks_an_equal_uncited_one() {
             "payload": {"prime": before["decision_id"], "cited": [reference]},
         }),
     );
-    let text = fs::read_to_string(botmemd.mind("scout").join(format!("{episode}.md"))).unwrap();
+    let text = fs::read_to_string(mem.mind("scout").join(format!("{episode}.md"))).unwrap();
     assert!(
         text.contains(&format!("cited_ids = [\"{older}\"]")),
         "{text}"
     );
 
-    let after = botmemd.prime("scout", &event("orchard"));
+    let after = mem.prime("scout", &event("orchard"));
     assert_eq!(ids(&after["cued"]), [older, newer]);
 }
 
-fn memories(botmemd: &Botmemd, path: &str) -> Vec<Value> {
-    botmemd.ok("GET", path, "scout", None)["memories"]
+fn memories(mem: &Mem, path: &str) -> Vec<Value> {
+    mem.ok("GET", path, "scout", None)["memories"]
         .as_array()
         .unwrap()
         .clone()
@@ -750,18 +739,18 @@ fn memories(botmemd: &Botmemd, path: &str) -> Vec<Value> {
 
 #[test]
 fn pin_and_edit_keep_the_recorded_time_of_a_file_that_does_not_set_it() {
-    let botmemd = Botmemd::start();
+    let mem = Mem::start();
     fs::write(
-        botmemd.mind("person").join("gate.md"),
+        mem.mind("person").join("gate.md"),
         "+++\nkind = \"fact\"\n+++\nThe orchard key hangs by the door.\n",
     )
     .unwrap();
-    let listed = memories(&botmemd, "/v1/memories?mind=person");
+    let listed = memories(&mem, "/v1/memories?mind=person");
     let id = listed[0]["id"].as_str().unwrap();
     let recorded = listed[0]["recorded_at"].clone();
 
     std::thread::sleep(std::time::Duration::from_millis(20));
-    let pinned = botmemd.ok(
+    let pinned = mem.ok(
         "PUT",
         &format!("/v1/memories/{id}/pin?mind=person"),
         "scout",
@@ -769,7 +758,7 @@ fn pin_and_edit_keep_the_recorded_time_of_a_file_that_does_not_set_it() {
     );
     assert_eq!(pinned["recorded_at"], recorded);
     std::thread::sleep(std::time::Duration::from_millis(20));
-    let edited = botmemd.ok(
+    let edited = mem.ok(
         "PATCH",
         &format!("/v1/memories/{id}?mind=person"),
         "scout",
@@ -781,33 +770,33 @@ fn pin_and_edit_keep_the_recorded_time_of_a_file_that_does_not_set_it() {
 
 #[test]
 fn importing_a_file_with_no_id_never_replaces_a_hand_written_file_of_that_name() {
-    let botmemd = Botmemd::start();
-    fs::create_dir_all(botmemd.mind("scout")).unwrap();
-    let mine = botmemd.mind("scout").join("mine.md");
+    let mem = Mem::start();
+    fs::create_dir_all(mem.mind("scout")).unwrap();
+    let mine = mem.mind("scout").join("mine.md");
     let text = "+++\nkind = \"trait\"\n+++\nPatient.\n";
     fs::write(&mine, text).unwrap();
     let import =
         json!({"files": [{"path": "mine.md", "content": "+++\nkind = \"trait\"\n+++\nHasty.\n"}]});
 
-    let first = botmemd.ok("POST", "/v1/import", "scout", Some(&import));
+    let first = mem.ok("POST", "/v1/import", "scout", Some(&import));
     assert_eq!(first["imported"], 1);
     assert_eq!(fs::read_to_string(&mine).unwrap(), text);
-    let mut contents: Vec<String> = memories(&botmemd, "/v1/memories")
+    let mut contents: Vec<String> = memories(&mem, "/v1/memories")
         .iter()
         .map(|m| m["content"].as_str().unwrap().to_owned())
         .collect();
     contents.sort();
     assert_eq!(contents, ["Hasty.", "Patient."]);
 
-    let second = botmemd.ok("POST", "/v1/import", "scout", Some(&import));
+    let second = mem.ok("POST", "/v1/import", "scout", Some(&import));
     assert_eq!(second["imported"], 1);
-    assert_eq!(memories(&botmemd, "/v1/memories").len(), 2, "idempotent");
+    assert_eq!(memories(&mem, "/v1/memories").len(), 2, "idempotent");
 }
 
 #[test]
 fn import_refuses_a_file_whose_name_another_file_holds() {
-    let botmemd = Botmemd::start();
-    let dir = botmemd.mind("scout");
+    let mem = Mem::start();
+    let dir = mem.mind("scout");
     fs::create_dir_all(&dir).unwrap();
     let broken = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
     fs::write(dir.join(format!("{broken}.md")), "not a memory").unwrap();
@@ -816,7 +805,7 @@ fn import_refuses_a_file_whose_name_another_file_holds() {
     fs::write(dir.join(format!("{other}.md")), held).unwrap();
 
     let file = |id: &str| json!({"path": format!("{id}.md"), "content": format!("+++\nid = \"{id}\"\nkind = \"fact\"\n+++\nNew.\n")});
-    let answer = botmemd.ok(
+    let answer = mem.ok(
         "POST",
         "/v1/import",
         "scout",
@@ -842,55 +831,51 @@ fn import_refuses_a_file_whose_name_another_file_holds() {
 
 #[test]
 fn a_duplicate_shows_on_the_call_after_its_conflict_is_resolved() {
-    let botmemd = Botmemd::start();
-    let dir = botmemd.mind("scout");
+    let mem = Mem::start();
+    let dir = mem.mind("scout");
     fs::create_dir_all(&dir).unwrap();
     let file = |id: &str, text: &str| format!("+++\nid = \"{id}\"\nkind = \"fact\"\n+++\n{text}\n");
     let shared = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
     fs::write(dir.join("c.md"), file(shared, "First.")).unwrap();
-    assert_eq!(memories(&botmemd, "/v1/memories").len(), 1);
+    assert_eq!(memories(&mem, "/v1/memories").len(), 1);
     fs::write(dir.join("a.md"), file(shared, "Second.")).unwrap();
-    assert_eq!(
-        memories(&botmemd, "/v1/memories").len(),
-        1,
-        "a.md is hidden"
-    );
+    assert_eq!(memories(&mem, "/v1/memories").len(), 1, "a.md is hidden");
 
     fs::write(
         dir.join("c.md"),
         file("01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e90", "First, moved."),
     )
     .unwrap();
-    assert_eq!(memories(&botmemd, "/v1/memories").len(), 2);
+    assert_eq!(memories(&mem, "/v1/memories").len(), 2);
 }
 
 #[test]
 fn an_id_in_both_minds_is_cued_by_the_agents_copy_alone() {
-    let botmemd = Botmemd::start();
+    let mem = Mem::start();
     let id = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
     let file = |text: &str| format!("+++\nid = \"{id}\"\nkind = \"fact\"\n+++\n{text}\n");
-    fs::create_dir_all(botmemd.mind("scout")).unwrap();
-    fs::write(botmemd.mind("scout").join("a.md"), file("Nothing to see.")).unwrap();
+    fs::create_dir_all(mem.mind("scout")).unwrap();
+    fs::write(mem.mind("scout").join("a.md"), file("Nothing to see.")).unwrap();
     fs::write(
-        botmemd.mind("person").join("p.md"),
+        mem.mind("person").join("p.md"),
         file("The orchard gate sticks."),
     )
     .unwrap();
 
-    let priming = botmemd.prime("scout", &event("orchard"));
+    let priming = mem.prime("scout", &event("orchard"));
     assert_eq!(ids(&priming["cued"]), Vec::<String>::new(), "{priming}");
 }
 
 #[test]
 fn a_payload_toml_cannot_hold_is_refused() {
-    let botmemd = Botmemd::start();
+    let mem = Mem::start();
     for payload in [
         json!({"gone": null}),
         json!({"list": [1, null]}),
         json!({"deep": {"gone": null}}),
         json!({"big": 18_446_744_073_709_551_615_u64}),
     ] {
-        let (status, answer) = botmemd.call(
+        let (status, answer) = mem.call(
             "POST",
             "/v1/memories",
             Some("scout"),
@@ -902,11 +887,11 @@ fn a_payload_toml_cannot_hold_is_refused() {
             "{payload}"
         );
     }
-    let id = botmemd.remember(
+    let id = mem.remember(
         "scout",
         &json!({"content": "x", "kind": "fact", "payload": {"n": -9_223_372_036_854_775_808_i64, "f": 1.5}}),
     );
-    let read = botmemd.ok("GET", &format!("/v1/memories/{id}"), "scout", None);
+    let read = mem.ok("GET", &format!("/v1/memories/{id}"), "scout", None);
     assert_eq!(
         read["payload"],
         json!({"n": -9_223_372_036_854_775_808_i64, "f": 1.5})
@@ -915,8 +900,8 @@ fn a_payload_toml_cannot_hold_is_refused() {
 
 #[test]
 fn a_file_changed_far_in_the_future_is_still_read() {
-    let botmemd = Botmemd::start();
-    let path = botmemd.mind("person").join("future.md");
+    let mem = Mem::start();
+    let path = mem.mind("person").join("future.md");
     fs::write(&path, "+++\nkind = \"fact\"\n+++\nLater.\n").unwrap();
     let far = std::time::UNIX_EPOCH + std::time::Duration::from_hours(400 * 365 * 24);
     fs::File::options()
@@ -925,40 +910,37 @@ fn a_file_changed_far_in_the_future_is_still_read() {
         .unwrap()
         .set_modified(far)
         .unwrap();
-    let listed = memories(&botmemd, "/v1/memories?mind=person");
+    let listed = memories(&mem, "/v1/memories?mind=person");
     assert_eq!(listed[0]["content"], "Later.");
 }
 
 #[test]
 fn a_change_to_the_kept_copy_of_a_duplicate_keeps_it() {
-    let botmemd = Botmemd::start();
-    let dir = botmemd.mind("scout");
+    let mem = Mem::start();
+    let dir = mem.mind("scout");
     fs::create_dir_all(&dir).unwrap();
     let id = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
     let file = |text: &str| format!("+++\nid = \"{id}\"\nkind = \"fact\"\n+++\n{text}\n");
     fs::write(dir.join("c.md"), file("First.")).unwrap();
-    assert_eq!(memories(&botmemd, "/v1/memories")[0]["content"], "First.");
+    assert_eq!(memories(&mem, "/v1/memories")[0]["content"], "First.");
     fs::write(dir.join("a.md"), file("Second.")).unwrap();
-    assert_eq!(memories(&botmemd, "/v1/memories")[0]["content"], "First.");
+    assert_eq!(memories(&mem, "/v1/memories")[0]["content"], "First.");
 
     let path = format!("/v1/memories/{id}");
-    let edited = botmemd.ok(
+    let edited = mem.ok(
         "PATCH",
         &path,
         "scout",
         Some(&json!({"content": "Edited."})),
     );
     assert_eq!(edited["content"], "Edited.");
-    assert_eq!(
-        botmemd.ok("GET", &path, "scout", None)["content"],
-        "Edited."
-    );
+    assert_eq!(mem.ok("GET", &path, "scout", None)["content"], "Edited.");
 }
 
 #[test]
 fn a_body_that_is_not_an_object_is_refused() {
-    let botmemd = Botmemd::start();
-    let id = botmemd.remember("scout", &json!({"content": "Kept.", "kind": "fact"}));
+    let mem = Mem::start();
+    let id = mem.remember("scout", &json!({"content": "Kept.", "kind": "fact"}));
     let path = format!("/v1/memories/{id}");
     for (method, path, body) in [
         ("PATCH", path.as_str(), json!(["rewritten by array"])),
@@ -967,32 +949,32 @@ fn a_body_that_is_not_an_object_is_refused() {
         ("POST", "/v1/prime", json!([null, {"text": "a"}])),
         ("POST", "/v1/import", json!([[["a.md", "x"]]])),
     ] {
-        let (status, answer) = botmemd.call(method, path, Some("scout"), Some(&body));
+        let (status, answer) = mem.call(method, path, Some("scout"), Some(&body));
         assert_eq!(status, 400, "{method} {path} {body}: {answer}");
         assert_eq!(
             answer["error"]["message"],
             "The body must be a JSON object."
         );
     }
-    assert_eq!(botmemd.ok("GET", &path, "scout", None)["content"], "Kept.");
+    assert_eq!(mem.ok("GET", &path, "scout", None)["content"], "Kept.");
 }
 
 #[test]
 fn exporting_and_importing_back_into_the_same_mind_adds_no_copy() {
-    let botmemd = Botmemd::start();
+    let mem = Mem::start();
     fs::write(
-        botmemd.mind("person").join("gate.md"),
+        mem.mind("person").join("gate.md"),
         "+++\nkind = \"fact\"\n+++\nThe gate sticks.\n",
     )
     .unwrap();
-    let before = memories(&botmemd, "/v1/memories?mind=person");
+    let before = memories(&mem, "/v1/memories?mind=person");
     assert_eq!(before.len(), 1);
 
-    let export = botmemd.ok("GET", "/v1/export?mind=person", "scout", None);
-    botmemd.ok("POST", "/v1/import?mind=person", "scout", Some(&export));
-    botmemd.ok("POST", "/v1/import?mind=person", "scout", Some(&export));
+    let export = mem.ok("GET", "/v1/export?mind=person", "scout", None);
+    mem.ok("POST", "/v1/import?mind=person", "scout", Some(&export));
+    mem.ok("POST", "/v1/import?mind=person", "scout", Some(&export));
 
-    let after = memories(&botmemd, "/v1/memories?mind=person");
+    let after = memories(&mem, "/v1/memories?mind=person");
     assert_eq!(after.len(), 1, "{after:?}");
     assert_eq!(after[0]["id"], before[0]["id"]);
     assert_eq!(after[0]["recorded_at"], before[0]["recorded_at"]);

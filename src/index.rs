@@ -367,7 +367,7 @@ fn index_file(
     Ok(match read {
         Err(message) => {
             if is_new {
-                eprintln!("botmemd: skipped {}: {message}", path.display());
+                eprintln!("botd-mem: skipped {}: {message}", path.display());
             }
             FileState::Unreadable
         }
@@ -388,7 +388,7 @@ fn index_file(
             if inserted == 0 {
                 if is_new {
                     eprintln!(
-                        "botmemd: skipped {}: another file in the mind has id {}.",
+                        "botd-mem: skipped {}: another file in the mind has id {}.",
                         path.display(),
                         memory.id
                     );
