@@ -1,14 +1,22 @@
 # botd-mem
 
-The memory server [botd](https://github.com/odonckers/botd) uses by default. Each memory is a Markdown file you can read and edit, and botd-mem fills Priming's layers from them over botd's open memory protocol, on an owner-only Unix socket. It was called botmemd while it lived in botd.
+`botd-mem` is the default memory server for [botd](https://github.com/odonckers/botd). It stores each memory as an editable Markdown file and selects relevant memories for a bot's next turn. It delivers [Priming](https://botd.sh/specs/priming) over an owner-only Unix socket.
 
-From botd 0.3.0, botd installs and starts it for you. Any other server that speaks the memory protocol can take its place.
+## Try it from source
+
+From this checkout with Rust 1.99.1, print the paths before starting the server. This command does not start a service or migrate data.
+
+```sh
+cargo run --locked -- paths
+```
+
+[Install botd and its memory server](https://botd.sh/install) before using the commands below. Check `botd status` before starting another server. If you used `botmemd`, review the [first-start migration](#where-it-keeps-things) first.
 
 ## Use
 
 ```sh
 botd-mem serve                     # serve in the foreground
-botd-mem service install           # run it as a user service (systemd or launchd)
+botd-mem service install           # register a user service (systemd or launchd)
 botd-mem backup ~/memory-backup    # copy every mind and the priming log
 botd-mem restore ~/memory-backup   # put them back into an empty, stopped botd-mem
 botd-mem paths                     # where everything lives
@@ -24,9 +32,9 @@ botd-mem paths                     # where everything lives
 | Memories, one folder per mind | `$XDG_DATA_HOME/botd-mem/minds/` |
 | Priming log | `$XDG_STATE_HOME/botd-mem/primings.jsonl` |
 | Search index, rebuilt from the files | `$XDG_CACHE_HOME/botd-mem/index.db` |
-| Socket | `$XDG_RUNTIME_DIR/botd-mem/memory.sock`, or `$XDG_STATE_HOME/botd-mem/run/` without it |
+| Socket | `$XDG_RUNTIME_DIR/botd-mem/memory.sock`, or `$XDG_STATE_HOME/botd-mem/run/memory.sock` without it |
 
-On its first start, botd-mem moves botmemd's minds and priming log from botd's folders to these, and says so. It moves nothing that is already there.
+On first start, `botd-mem` moves the former `botmemd` minds and priming log from botd’s folders and reports the move. It skips each destination that already exists.
 
 ## Configuration
 
@@ -41,10 +49,20 @@ due_window = "7d"             # how soon an intent must fall due to stand in the
 search_chars = 1000           # how many characters of the event the cued layer searches with
 ```
 
+## Compatibility
+
+botd connects through the [memory protocol](https://botd.sh/specs/memory). This checkout pins `botd-memory-server` in [Cargo.toml](./Cargo.toml). [CI](./.github/workflows/ci.yml) checks the socket with `bot memory check` from that split CLI revision. The unified CLI calls it [`botd memory check`](https://botd.sh/commands#botd-memory-check).
+
 ## How botd-mem uses botd-memory-server
 
-`botd-memory-server` does the protocol: it reads `Memory-Agent`, checks every body, keeps an agent to its own mind and the person's, renders and hashes the layers, and answers `GET /v1/capabilities`. botd-mem implements its `Server` trait in `src/lib.rs`, one method per call, over a store of Markdown files (`src/store.rs`) and a SQLite search index (`src/index.rs`). A memory server of your own can start the same way.
+`botd-memory-server` does the protocol: it reads `Memory-Agent`, checks every body, keeps an agent to its own mind and the person's, renders and hashes the layers, and answers `GET /v1/capabilities`. botd-mem implements its `Server` trait in `src/lib.rs`, one method per call, over a store of Markdown files (`src/store.rs`) and a SQLite search index (`src/index.rs`). See [Write a memory server](https://botd.sh/protocols/memory-server) to implement the same interface.
 
-## Develop
+<a id="develop"></a>
 
-See `AGENTS.md` for the rules and commands. Commits follow Conventional Commits.
+## Contributing
+
+See [AGENTS.md](./AGENTS.md) for the development workflow and checks. Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+
+## License
+
+[MIT](./LICENSE).
