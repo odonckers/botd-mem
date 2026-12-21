@@ -51,7 +51,8 @@ dependencies = [
 [[package]]
 name = "botd-memory-server"
 version = "0.2.0"
-source = "git+https://github.com/odonckers/botd?rev=b48a8f12122965125790bcf33c39989a3c7ecd53#b48a8f12122965125790bcf33c39989a3c7ecd53"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b92d79cbb86d8ecc4c0f401c8e0af2853230c2627d5e3dc9cbde06e6553df6be"
 dependencies = [
  "bytes",
  "http-body-util",
