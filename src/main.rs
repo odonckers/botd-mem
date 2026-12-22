@@ -63,20 +63,12 @@ fn serve(layout: &Layout) -> ExitCode {
             return ExitCode::from(INVALID_CONFIG);
         }
     };
-    match layout.move_from_botmemd() {
-        Ok(moved) => {
-            for (from, to) in moved {
-                eprintln!("botd-mem: moved {} to {}", from.display(), to.display());
-            }
-        }
-        Err(e) => return fail(format!("moving botmemd's memories: {e}")),
-    }
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(e) => return fail(format!("starting the async runtime: {e}")),
     };
     runtime.block_on(async {
-        let daemon = match Daemon::start(layout, settings) {
+        let daemon = match Daemon::start_migrating(layout, settings) {
             Ok(daemon) => daemon,
             Err(e @ StartError::AlreadyRunning { .. }) => {
                 eprintln!("botd-mem: {e}");
