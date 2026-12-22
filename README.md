@@ -38,6 +38,10 @@ On first start, `botd-mem` moves the former `botmemd` minds and priming log from
 
 Keep each mind and its `forgotten/` archive in real directories. The server refuses symbolic links for these directories and skips symbolic links and files with multiple hard links when indexing memories. Backup and restore stop on linked or special files in the minds tree or at the priming log. Restore accepts empty mind directories and creates files with owner-only permissions. If the backup includes a priming log, move any existing log aside first. A failed copy can leave a partial destination. Keep the data tree private and stable during use, since these checks cannot prevent a local writer from swapping paths during a call.
 
+Keep only one active Markdown file per memory id within a mind. With duplicate ids, one copy is indexed and the others are skipped. Edits apply to the indexed copy only. A cache rebuild can select another copy. Forgetting an ambiguous id returns `409 conflict` without moving any file. Stop concurrent writers, compare the copies and move the unwanted copies out of the active folder before retrying. Forgetting moves the remaining file to `forgotten/`. It does not erase backups or the priming log.
+
+The search cache checks inode, size, modification time and Unix status change time. This catches in-place corrections that preserve the modification time when the filesystem records a distinct status change. The cache rebuilds once on upgrade. On coarse timestamp filesystems prefer atomic file replacement.
+
 ## Configuration
 
 Every key is optional, and a key botd-mem does not know is an error. It is read at start.

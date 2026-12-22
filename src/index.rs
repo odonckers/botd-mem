@@ -2,7 +2,7 @@
 //! files when it is missing or out of date, and each mind's folder is
 //! checked against it before every call.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
@@ -19,13 +19,14 @@ use crate::times;
 
 /// Bumped whenever the schema changes; an index of another version is
 /// deleted and built again.
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE file (
     mind TEXT NOT NULL,
     name TEXT NOT NULL,
     mtime INTEGER NOT NULL,
+    ctime INTEGER NOT NULL,
     size INTEGER NOT NULL,
     ino INTEGER NOT NULL,
     -- 0: indexed; 1: does not parse; 2: another file holds its id.
@@ -99,6 +100,7 @@ fn sql(e: rusqlite::Error) -> io::Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
     mtime: i64,
+    ctime: i64,
     size: i64,
     ino: i64,
 }
@@ -111,6 +113,10 @@ impl Stamp {
                 .mtime()
                 .saturating_mul(1_000_000_000)
                 .saturating_add(meta.mtime_nsec()),
+            ctime: meta
+                .ctime()
+                .saturating_mul(1_000_000_000)
+                .saturating_add(meta.ctime_nsec()),
             size: meta.size().cast_signed(),
             ino: meta.ino().cast_signed(),
         }
@@ -174,14 +180,16 @@ impl Index {
     /// Brings one mind up to date with its folder: files added, changed or
     /// removed since the last call. A file that does not parse, or whose id
     /// another file in the mind holds, is skipped and named in the log once.
-    pub fn sync(&mut self, minds: &Path, mind: &Mind) -> io::Result<()> {
+    /// Returns all conflicting ids in this mind, including unchanged duplicates.
+    pub fn sync(&mut self, minds: &Path, mind: &Mind) -> io::Result<HashSet<Uuid>> {
+        let mut duplicates = HashSet::new();
         let dir = minds.join(mind.as_str());
         let disk = memory_files(&dir)?;
 
         let tx = self.conn.transaction().map_err(sql)?;
         let indexed: HashMap<String, (Stamp, FileState)> = {
             let mut query = tx
-                .prepare("SELECT name, mtime, size, ino, state FROM file WHERE mind = ?1")
+                .prepare("SELECT name, mtime, size, ino, state, ctime FROM file WHERE mind = ?1")
                 .map_err(sql)?;
             query
                 .query_map([mind.as_str()], |row| {
@@ -192,6 +200,7 @@ impl Index {
                                 mtime: row.get(1)?,
                                 size: row.get(2)?,
                                 ino: row.get(3)?,
+                                ctime: row.get(5)?,
                             },
                             row.get(4)?,
                         ),
@@ -227,22 +236,25 @@ impl Index {
             remove_memory(&tx, mind, name)?;
         }
         for (name, stamp, is_new) in changed {
-            let state = index_file(&tx, &dir, mind, name, stamp, is_new)?;
+            let (state, conflict) = index_file(&tx, &dir, mind, name, stamp, is_new)?;
+            duplicates.extend(conflict);
             tx.execute(
-                "INSERT OR REPLACE INTO file (mind, name, mtime, size, ino, state)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT OR REPLACE INTO file (mind, name, mtime, size, ino, state, ctime)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     mind.as_str(),
                     name,
                     stamp.mtime,
                     stamp.size,
                     stamp.ino,
-                    state
+                    state,
+                    stamp.ctime
                 ],
             )
             .map_err(sql)?;
         }
-        tx.commit().map_err(sql)
+        tx.commit().map_err(sql)?;
+        Ok(duplicates)
     }
 
     /// Every memory in these minds, with the ids each cited.
@@ -353,7 +365,7 @@ fn index_file(
     name: &str,
     stamp: Stamp,
     is_new: bool,
-) -> io::Result<FileState> {
+) -> io::Result<(FileState, Option<Uuid>)> {
     let path = dir.join(name);
     let read = fs::read(&path)
         .map_err(|e| e.to_string())
@@ -369,7 +381,7 @@ fn index_file(
             if is_new {
                 eprintln!("botd-mem: skipped {}: {message}", path.display());
             }
-            FileState::Unreadable
+            (FileState::Unreadable, None)
         }
         Ok((text, memory)) => {
             let inserted = tx
@@ -393,14 +405,14 @@ fn index_file(
                         memory.id
                     );
                 }
-                FileState::Duplicate
+                (FileState::Duplicate, Some(memory.id))
             } else {
                 tx.execute(
                     "INSERT INTO fts (rowid, content) VALUES (?1, ?2)",
                     params![tx.last_insert_rowid(), memory.content],
                 )
                 .map_err(sql)?;
-                FileState::Indexed
+                (FileState::Indexed, None)
             }
         }
     })
