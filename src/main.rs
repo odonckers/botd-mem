@@ -1,6 +1,8 @@
 //! `botd-mem`: serves memories, installs its service, and backs them up.
 
-use std::os::unix::fs::MetadataExt as _;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -111,14 +113,14 @@ fn serving(layout: &Layout) -> bool {
 /// Copies the minds and the priming log into `to`, which must not exist.
 /// The index is left out: botd-mem builds it again from the minds.
 fn backup(layout: &Layout, to: &Path) -> Result<(), String> {
-    if to.exists() {
+    if present(to)? {
         return Err(format!("{} already exists", to.display()));
     }
     botd_mem::private_dir(to).map_err(|e| format!("creating {}: {e}", to.display()))?;
-    if layout.minds.exists() {
+    if present(&layout.minds)? {
         copy_tree(&layout.minds, &to.join("minds"))?;
     }
-    if layout.log.exists() {
+    if present(&layout.log)? {
         copy(&layout.log, &to.join("primings.jsonl"))?;
     }
     println!("backed up to {}", to.display());
@@ -131,8 +133,8 @@ fn restore(layout: &Layout, from: &Path) -> Result<(), String> {
     if serving(layout) {
         return Err("botd-mem is running; stop it first".to_owned());
     }
-    let holds_memories = std::fs::read_dir(&layout.minds)
-        .is_ok_and(|mut entries| entries.any(|e| e.is_ok_and(|e| has_files(&e.path()))));
+    let holds_memories = !empty_minds(&layout.minds)
+        .map_err(|e| format!("checking {}: {e}", layout.minds.display()))?;
     if holds_memories {
         return Err(format!(
             "{} already holds memories; move it aside first",
@@ -143,24 +145,75 @@ fn restore(layout: &Layout, from: &Path) -> Result<(), String> {
     if !minds.is_dir() {
         return Err(format!("{} holds no backup", from.display()));
     }
-    copy_tree(&minds, &layout.minds)?;
     let log = from.join("primings.jsonl");
-    if log.exists() {
+    let has_log = present(&log)?;
+    if has_log {
+        check_file(&log)?;
+        if present(&layout.log)? {
+            return Err(format!(
+                "{} already exists; move it aside first",
+                layout.log.display()
+            ));
+        }
+    }
+    copy_tree(&minds, &layout.minds)?;
+    if has_log {
         copy(&log, &layout.log)?;
     }
     println!("restored from {}", from.display());
     Ok(())
 }
 
-fn has_files(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut e| e.next().is_some())
+fn present(path: &Path) -> Result<bool, String> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("checking {}: {e}", path.display())),
+    }
+}
+
+fn empty_minds(dir: &Path) -> io::Result<bool> {
+    match dir.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_dir() => return Ok(false),
+        Ok(_) => {}
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || fs::read_dir(entry.path())?.next().is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn check_file(path: &Path) -> Result<(), String> {
+    let meta = path
+        .symlink_metadata()
+        .map_err(|e| format!("checking {}: {e}", path.display()))?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return Err(format!(
+            "refusing linked or special file {}",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    check_file(from)?;
     if let Some(parent) = to.parent() {
         botd_mem::private_dir(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
-    std::fs::copy(from, to)
+    let mut source = File::open(from).map_err(|e| format!("opening {}: {e}", from.display()))?;
+    let mut target = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(to)
+        .map_err(|e| format!("creating {}: {e}", to.display()))?;
+    io::copy(&mut source, &mut target)
         .map(drop)
         .map_err(|e| format!("copying {}: {e}", from.display()))
 }
@@ -179,18 +232,14 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         let entry = entry.map_err(|e| format!("reading {}: {e}", from.display()))?;
         let path = entry.path();
         let target = to.join(entry.file_name());
-        let meta = entry
-            .metadata()
-            .map_err(|e| format!("reading {}: {e}", path.display()))?;
-        if meta.is_dir() {
+        if entry
+            .file_type()
+            .map_err(|e| format!("reading {}: {e}", path.display()))?
+            .is_dir()
+        {
             copy_tree(&path, &target)?;
-        } else if meta.is_file() && meta.nlink() == 1 {
-            copy(&path, &target)?;
         } else {
-            return Err(format!(
-                "refusing linked or special file {}",
-                path.display()
-            ));
+            copy(&path, &target)?;
         }
     }
     Ok(())
