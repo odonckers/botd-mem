@@ -410,7 +410,7 @@ fn index_file(
 /// file at its top level whose name does not start with a dot.
 fn memory_files(dir: &Path) -> io::Result<HashMap<String, Stamp>> {
     let mut files = HashMap::new();
-    let entries = match fs::read_dir(dir) {
+    let entries = match crate::require_directory(dir).and_then(|()| fs::read_dir(dir)) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(files),
         Err(e) => return Err(e),
@@ -423,8 +423,9 @@ fn memory_files(dir: &Path) -> io::Result<HashMap<String, Stamp>> {
         if name.starts_with('.') || !is_md(&name) {
             continue;
         }
-        if let Ok(meta) = fs::metadata(entry.path())
+        if let Ok(meta) = entry.metadata()
             && meta.is_file()
+            && meta.nlink() == 1
         {
             files.insert(name, Stamp::of(&meta));
         }

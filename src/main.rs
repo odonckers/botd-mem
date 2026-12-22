@@ -1,5 +1,6 @@
 //! `botd-mem`: serves memories, installs its service, and backs them up.
 
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -165,6 +166,12 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    if !from.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return Err(format!(
+            "expected an unlinked directory at {}",
+            from.display()
+        ));
+    }
     botd_mem::private_dir(to).map_err(|e| format!("creating {}: {e}", to.display()))?;
     let entries =
         std::fs::read_dir(from).map_err(|e| format!("reading {}: {e}", from.display()))?;
@@ -172,10 +179,18 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         let entry = entry.map_err(|e| format!("reading {}: {e}", from.display()))?;
         let path = entry.path();
         let target = to.join(entry.file_name());
-        if path.is_dir() {
+        let meta = entry
+            .metadata()
+            .map_err(|e| format!("reading {}: {e}", path.display()))?;
+        if meta.is_dir() {
             copy_tree(&path, &target)?;
-        } else {
+        } else if meta.is_file() && meta.nlink() == 1 {
             copy(&path, &target)?;
+        } else {
+            return Err(format!(
+                "refusing linked or special file {}",
+                path.display()
+            ));
         }
     }
     Ok(())

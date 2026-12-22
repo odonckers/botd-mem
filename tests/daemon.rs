@@ -979,3 +979,58 @@ fn exporting_and_importing_back_into_the_same_mind_adds_no_copy() {
     assert_eq!(after[0]["id"], before[0]["id"]);
     assert_eq!(after[0]["recorded_at"], before[0]["recorded_at"]);
 }
+
+#[test]
+fn linked_files_never_enter_another_minds_index_or_export() {
+    let mut mem = Mem::start();
+    let id = mem.remember(
+        "pip",
+        &json!({"kind": "fact", "content": "Private orchard."}),
+    );
+    let source = mem.mind("pip").join(format!("{id}.md"));
+    fs::create_dir(mem.mind("scout")).unwrap();
+    std::os::unix::fs::symlink(&source, mem.mind("scout").join("link.md")).unwrap();
+    fs::hard_link(&source, mem.mind("scout").join("alias.md")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            mem.ok("GET", "/v1/export", "scout", None)["files"],
+            json!([])
+        );
+        assert_eq!(
+            ids(&mem.prime("scout", &event("orchard"))["cued"]),
+            Vec::<String>::new()
+        );
+        mem.restart();
+    }
+    fs::remove_file(mem.mind("scout").join("alias.md")).unwrap();
+    assert_eq!(ids(&mem.prime("pip", &event("orchard"))["cued"]), [id]);
+}
+
+#[test]
+fn linked_mind_directories_refuse_reads_and_writes() {
+    let mem = Mem::start();
+    let fact = json!({"kind": "fact", "content": "Private orchard."});
+    mem.remember("pip", &fact);
+    std::os::unix::fs::symlink(mem.mind("pip"), mem.mind("scout")).unwrap();
+    assert_eq!(mem.call("GET", "/v1/export", Some("scout"), None).0, 500);
+    assert_eq!(
+        mem.call("POST", "/v1/memories", Some("scout"), Some(&fact))
+            .0,
+        500
+    );
+    assert_eq!(fs::read_dir(mem.mind("pip")).unwrap().count(), 1);
+}
+
+#[test]
+fn linked_forgotten_directory_cannot_transfer_a_memory() {
+    let mem = Mem::start();
+    let id = mem.remember(
+        "scout",
+        &json!({"kind": "fact", "content": "Private orchard."}),
+    );
+    std::os::unix::fs::symlink(mem.mind("person"), mem.mind("scout").join("forgotten")).unwrap();
+    let path = format!("/v1/memories/{id}");
+    assert_eq!(mem.call("DELETE", &path, Some("scout"), None).0, 500);
+    assert_eq!(mem.ok("GET", &path, "scout", None)["id"], id);
+    assert_eq!(fs::read_dir(mem.mind("person")).unwrap().count(), 0);
+}

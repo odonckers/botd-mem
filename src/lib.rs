@@ -174,8 +174,20 @@ impl Server for BotdMem {
     }
 }
 
+fn require_directory(dir: &Path) -> io::Result<()> {
+    if dir.symlink_metadata()?.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "Expected a directory without a symbolic link.",
+        ))
+    }
+}
+
 /// Creates `dir` readable only by its owner, or narrows an existing one.
+/// Refuses a symbolic link at the final component.
 pub fn private_dir(dir: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    require_directory(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
