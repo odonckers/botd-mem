@@ -26,9 +26,9 @@ botd-mem paths                     # where everything lives
 
 ## Scoped memory access
 
-With no `BOTD_MEM_ACCESS_FILE`, the server trusts the local account. Do not share that account with untrusted processes. When the variable is set, serving requires a library that enforces the [scoped memory protocol](https://botd.sh/specs/memory). The pinned 0.2.0 library lacks that support. This build refuses a configured policy with that library before binding a socket or migrating data. Older builds may ignore the variable. Never unset it to recover from a startup failure.
+With no `BOTD_MEM_ACCESS_FILE`, the server trusts the local account. Do not share that account with untrusted processes. Set it to the absolute path of an owner-only [access policy](https://botd.sh/specs/memory) to restrict requests by agent, credential and operation. For a bot with a stable identity, grant access to `bot-<uuid>` using its UUID. A grant for a display name cannot substitute for this identity. The server checks the policy on each request. A missing or invalid policy prevents startup before socket binding or data migration. Older builds may ignore the variable. Never unset it to recover from a startup failure.
 
-The generic service installer cannot preserve an access policy and refuses installation while the variable is set. For a compatible build, configure the absolute policy path in the service environment for every start. Verify an unauthenticated data request fails and an explicitly authorized request succeeds, including after restart. A capabilities response alone cannot confirm enforcement.
+The generic service installer cannot preserve an access policy and refuses installation while the variable is set. Configure the absolute policy path in the service environment for every start. Verify an unauthenticated data request fails and an explicitly authorized request succeeds, including after restart. A capabilities response alone cannot confirm enforcement.
 
 ## Where it keeps things
 
@@ -63,7 +63,7 @@ search_chars = 1000           # how many characters of the event the cued layer 
 
 ## Compatibility
 
-botd connects through the [memory protocol](https://botd.sh/specs/memory). This checkout pins `botd-memory-server` in [Cargo.toml](./Cargo.toml). [CI](./.github/workflows/ci.yml) checks the socket with `bot memory check` from that split CLI revision. The unified CLI calls it [`botd memory check`](https://botd.sh/commands#botd-memory-check).
+botd connects through the [memory protocol](https://botd.sh/specs/memory). The published `botd-memory-server` 0.2.0 lacks scoped sockets. This checkout pins a compatible Git revision in [Cargo.toml](./Cargo.toml). [CI](./.github/workflows/ci.yml) runs [`botd memory check`](https://botd.sh/commands#botd-memory-check) from that same revision against a disposable unscoped socket. The scoped tests exercise grants and revocation separately.
 
 ## How botd-mem uses botd-memory-server
 

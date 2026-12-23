@@ -87,25 +87,6 @@ fn failed(doing: impl fmt::Display) -> impl FnOnce(io::Error) -> StartError {
     }
 }
 
-// Rust prefers the library's inherent Socket::bind_scoped when available.
-// Remove this fallback once the minimum published dependency provides it.
-#[allow(
-    dead_code,
-    reason = "unused when built against a scoped server library"
-)]
-trait LegacySocket: Sized {
-    fn bind_scoped(path: &Path, policy: &Path) -> Result<Self, BindError>;
-}
-
-impl LegacySocket for Socket {
-    fn bind_scoped(_: &Path, _: &Path) -> Result<Self, BindError> {
-        Err(BindError::Io {
-            doing: "scoped memory access requires a compatible botd-memory-server".to_owned(),
-            error: io::ErrorKind::Unsupported.into(),
-        })
-    }
-}
-
 fn bind(layout: &Layout) -> Result<Socket, StartError> {
     match std::env::var_os("BOTD_MEM_ACCESS_FILE") {
         Some(policy) => Socket::bind_scoped(&layout.socket, Path::new(&policy)),

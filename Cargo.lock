@@ -51,16 +51,17 @@ dependencies = [
 [[package]]
 name = "botd-memory-server"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b92d79cbb86d8ecc4c0f401c8e0af2853230c2627d5e3dc9cbde06e6553df6be"
+source = "git+https://github.com/odonckers/botd?rev=deb25658e9b0f99a99eff1df16713db31d908844#deb25658e9b0f99a99eff1df16713db31d908844"
 dependencies = [
  "bytes",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "time",
  "tokio",
  "uuid",
@@ -675,6 +676,12 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "subtle"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "syn"
