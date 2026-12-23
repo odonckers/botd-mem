@@ -1,4 +1,5 @@
 //! A configured access policy must never silently become single-owner service.
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -90,54 +91,162 @@ fn serve(home: &Path, policy: &Path) -> Service {
     service
 }
 
-fn list(home: &Path, agent: &str, token: &str) -> u16 {
+fn request(
+    home: &Path,
+    agent: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> (u16, Value) {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
 
     let mut conn = UnixStream::connect(home.join("botd-mem/memory.sock")).unwrap();
     conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
     write!(
         conn,
-        "GET /v1/memories HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
-         Memory-Agent: {agent}\r\nAuthorization: Bearer {token}\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+         Memory-Agent: {agent}\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
     )
     .unwrap();
     let mut response = String::new();
     conn.read_to_string(&mut response).unwrap();
-    response.split_whitespace().nth(1).unwrap().parse().unwrap()
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let answer = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(body).unwrap()
+    };
+    (status, answer)
 }
+
+fn list(home: &Path, agent: &str, token: &str) -> u16 {
+    request(home, agent, token, "GET", "/v1/memories", &Value::Null).0
+}
+
+fn replace_policy(policy: &Path, grants: &Value) {
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new_in(policy.parent().unwrap()).unwrap();
+    let data = json!({"version": 1, "grants": grants});
+    write!(file, "{data}").unwrap();
+    file.persist(policy).unwrap();
+}
+
+const SCOUT: &str = "bot-01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
+// SHA-256 of the two disposable tokens ("ab" and "cd" repeated 32 times).
+const OTHER_DIGEST: &str = "3985dac9133f8144ae1ab001dd0a29dffdddb1bf14a5f95aa24c8eed2e5bde2c";
+const SCOUT_DIGEST: &str = "271a413bd339c5709fdceaec41f14f11e9fbfb5042d72d331c65f32b284cd09a";
 
 #[test]
 fn a_scoped_grant_is_checked_again_after_replacement_and_restart() {
-    use std::io::Write;
-
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let policy = root.join("access.json");
-    let replace = |grants: serde_json::Value| {
-        let mut file = tempfile::NamedTempFile::new_in(root).unwrap();
-        let data = serde_json::json!({"version": 1, "grants": grants});
-        write!(file, "{data}").unwrap();
-        file.persist(&policy).unwrap();
-    };
-    let agent = "bot-01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f";
+    let agent = SCOUT;
     let token = "ab".repeat(32);
-    let grant = serde_json::json!([{
+    let grant = json!([{
         "agent": agent,
-        "token_sha256": "271a413bd339c5709fdceaec41f14f11e9fbfb5042d72d331c65f32b284cd09a",
+        "token_sha256": SCOUT_DIGEST,
         "expires": time::OffsetDateTime::now_utc().unix_timestamp() * 1000 + 60_000,
         "calls": ["list"]
     }]);
-    replace(grant.clone());
+    replace_policy(&policy, &grant);
     let server = serve(root, &policy);
     assert_eq!(list(root, agent, &token), 200);
     assert_eq!(list(root, "chief", &token), 403);
     assert_eq!(list(root, agent, &"cd".repeat(32)), 403);
-    replace(serde_json::json!([]));
+    replace_policy(&policy, &json!([]));
     assert_eq!(list(root, agent, &token), 403);
     drop(server);
     let _restarted = serve(root, &policy);
     assert_eq!(list(root, agent, &token), 403);
-    replace(grant);
+    replace_policy(&policy, &grant);
     assert_eq!(list(root, agent, &token), 200);
+}
+
+#[test]
+fn correction_revocation_and_forgetting_survive_restarts_without_crossing_minds() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let policy = root.join("access.json");
+    let other = "bot-01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e90";
+    let expires = time::OffsetDateTime::now_utc().unix_timestamp() * 1000 + 60_000;
+    let grant = |calls: &[&str]| {
+        replace_policy(
+            &policy,
+            &json!([
+                {"agent": SCOUT, "token_sha256": SCOUT_DIGEST, "expires": expires, "calls": calls},
+                {"agent": other, "token_sha256": OTHER_DIGEST, "expires": expires,
+                 "calls": ["read", "prime_with_person"]}
+            ]),
+        );
+    };
+    let token = "ab".repeat(32);
+    let scout = |method, path, body: Value| request(root, SCOUT, &token, method, path, &body);
+    let query = || json!({"event":{"text":"orchard"}});
+    let prime = || scout("POST", "/v1/prime", query());
+
+    grant(&["remember", "edit", "prime_with_person"]);
+    let first = serve(root, &policy);
+    let (status, saved) = scout(
+        "POST",
+        "/v1/memories",
+        json!({"kind":"fact","content":"The orchard gate sticks."}),
+    );
+    assert_eq!(status, 201);
+    let id = saved["id"].as_str().unwrap();
+    let path = format!("/v1/memories/{id}");
+    assert_eq!(
+        prime().1["cued"]["items"][0]["content"],
+        "The orchard gate sticks."
+    );
+    let corrected = "The orchard gate was oiled.";
+    let (status, edit) = scout("PATCH", &path, json!({"content":corrected}));
+    assert_eq!(status, 200);
+    assert_eq!(edit["id"], id);
+    assert_eq!(edit["mind"], SCOUT);
+    assert_eq!(scout("DELETE", &path, Value::Null).0, 403);
+
+    // The second bot can read and prime its own mind. Knowing the id grants nothing.
+    let other_token = "cd".repeat(32);
+    assert_eq!(
+        request(root, other, &other_token, "GET", &path, &Value::Null).0,
+        404
+    );
+    let (status, other_view) = request(root, other, &other_token, "POST", "/v1/prime", &query());
+    assert_eq!(status, 200);
+    assert_eq!(other_view["cued"]["items"], json!([]));
+    assert!(!other_view.to_string().contains("orchard gate"));
+
+    // Withdrawing priming leaves the independent read grant in force.
+    grant(&["read", "forget"]);
+    assert_eq!(prime().0, 403);
+    drop(first);
+    let second = serve(root, &policy);
+    assert_eq!(prime().0, 403);
+    let (status, record) = scout("GET", &path, Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(record["content"], corrected);
+    grant(&["read", "forget", "prime_with_person"]);
+    let (status, view) = prime();
+    assert_eq!(status, 200);
+    assert_eq!(view["cued"]["items"][0]["content"], corrected);
+
+    assert_eq!(scout("DELETE", &path, Value::Null).0, 204);
+    drop(second);
+    let _third = serve(root, &policy);
+    assert_eq!(scout("GET", &path, Value::Null).0, 404);
+    let (status, view) = prime();
+    assert_eq!(status, 200);
+    assert_eq!(view["cued"]["items"], json!([]));
+    assert!(!view.to_string().contains("orchard gate"));
 }
