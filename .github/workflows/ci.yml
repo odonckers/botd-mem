@@ -14,9 +14,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The botd commit whose `bot memory check` botd-mem must pass. Raise it
+  # The botd commit whose `botd memory check` botd-mem must pass. Raise it
   # with the botd-memory-server pin in Cargo.toml.
-  BOTD_REV: b48a8f12122965125790bcf33c39989a3c7ecd53
+  BOTD_REV: deb25658e9b0f99a99eff1df16713db31d908844
 
 jobs:
   rust:
@@ -40,7 +40,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
       - name: install botd's check
-        run: cargo install --locked --git https://github.com/odonckers/botd --rev "$BOTD_REV" botd --bin bot --root "$RUNNER_TEMP/botd"
+        run: cargo install --locked --git https://github.com/odonckers/botd --rev "$BOTD_REV" botd --bin botd --root "$RUNNER_TEMP/botd"
       - name: check botd-mem
         run: |
           export HOME="$RUNNER_TEMP/home" XDG_RUNTIME_DIR=
@@ -48,4 +48,4 @@ jobs:
           socket=$(target/debug/botd-mem paths | awk -F'\t' '$1 == "socket" { print $2 }')
           target/debug/botd-mem serve &
           for _ in $(seq 50); do [ -S "$socket" ] && break; sleep 0.1; done
-          "$RUNNER_TEMP/botd/bin/bot" memory check "$socket"
+          "$RUNNER_TEMP/botd/bin/botd" memory check "$socket"

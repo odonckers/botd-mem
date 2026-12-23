@@ -219,7 +219,20 @@ impl Store {
 
     /// `DELETE /v1/memories/{id}`: the file moves to `forgotten/`.
     pub fn forget(&mut self, mind: &Mind, id: Uuid) -> Result<()> {
-        let name = self.find(mind, id)?.name;
+        self.index.reopen_if_gone()?;
+        let duplicates = self.index.sync(&self.minds, mind)?;
+        // Otherwise sync would immediately make a skipped copy readable again.
+        if duplicates.contains(&id) {
+            return Err(ApiError::new(
+                Code::Conflict,
+                format!("Resolve duplicate files for memory {id} before forgetting it."),
+            ));
+        }
+        let name = self
+            .index
+            .memory(mind, id)?
+            .ok_or_else(ApiError::not_found)?
+            .name;
         let dir = self.mind_dir(mind);
         let forgotten = dir.join("forgotten");
         crate::private_dir(&forgotten)?;

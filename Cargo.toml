@@ -16,9 +16,10 @@ name = "botd-mem"
 path = "src/main.rs"
 
 [dependencies]
-botd-memory-server = "=0.2.0"
+# Pin the scoped socket implementation until the next crates.io release.
+botd-memory-server = { git = "https://github.com/odonckers/botd", rev = "deb25658e9b0f99a99eff1df16713db31d908844" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
 rustix = { version = "1", features = ["process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

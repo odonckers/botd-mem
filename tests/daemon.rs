@@ -979,3 +979,155 @@ fn exporting_and_importing_back_into_the_same_mind_adds_no_copy() {
     assert_eq!(after[0]["id"], before[0]["id"]);
     assert_eq!(after[0]["recorded_at"], before[0]["recorded_at"]);
 }
+
+#[test]
+fn linked_files_never_enter_another_minds_index_or_export() {
+    let mut mem = Mem::start();
+    let id = mem.remember(
+        "pip",
+        &json!({"kind": "fact", "content": "Private orchard."}),
+    );
+    let source = mem.mind("pip").join(format!("{id}.md"));
+    fs::create_dir(mem.mind("scout")).unwrap();
+    std::os::unix::fs::symlink(&source, mem.mind("scout").join("link.md")).unwrap();
+    fs::hard_link(&source, mem.mind("scout").join("alias.md")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            mem.ok("GET", "/v1/export", "scout", None)["files"],
+            json!([])
+        );
+        assert_eq!(
+            ids(&mem.prime("scout", &event("orchard"))["cued"]),
+            Vec::<String>::new()
+        );
+        mem.restart();
+    }
+    fs::remove_file(mem.mind("scout").join("alias.md")).unwrap();
+    assert_eq!(ids(&mem.prime("pip", &event("orchard"))["cued"]), [id]);
+}
+
+#[test]
+fn linked_mind_directories_refuse_reads_and_writes() {
+    let mem = Mem::start();
+    let fact = json!({"kind": "fact", "content": "Private orchard."});
+    mem.remember("pip", &fact);
+    std::os::unix::fs::symlink(mem.mind("pip"), mem.mind("scout")).unwrap();
+    assert_eq!(mem.call("GET", "/v1/export", Some("scout"), None).0, 500);
+    assert_eq!(
+        mem.call("POST", "/v1/memories", Some("scout"), Some(&fact))
+            .0,
+        500
+    );
+    assert_eq!(fs::read_dir(mem.mind("pip")).unwrap().count(), 1);
+}
+
+#[test]
+fn linked_forgotten_directory_cannot_transfer_a_memory() {
+    let mem = Mem::start();
+    let id = mem.remember(
+        "scout",
+        &json!({"kind": "fact", "content": "Private orchard."}),
+    );
+    std::os::unix::fs::symlink(mem.mind("person"), mem.mind("scout").join("forgotten")).unwrap();
+    let path = format!("/v1/memories/{id}");
+    assert_eq!(mem.call("DELETE", &path, Some("scout"), None).0, 500);
+    assert_eq!(mem.ok("GET", &path, "scout", None)["id"], id);
+    assert_eq!(fs::read_dir(mem.mind("person")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_duplicate_id_cannot_resurface_after_forgetting() {
+    let mut mem = Mem::start();
+    let id = mem.remember("scout", &json!({"content":"Orchard gate.","kind":"fact"}));
+    let path = format!("/v1/memories/{id}");
+    let file = mem.mind("scout").join(format!("{id}.md"));
+    let duplicate = mem.mind("scout").join("second.md");
+    let original = fs::read_to_string(&file).unwrap();
+    fs::write(&duplicate, original.replace("Orchard", "Kitchen")).unwrap();
+    let (status, reply) = mem.call("DELETE", &path, Some("scout"), None);
+    let after = mem.call("GET", &path, Some("scout"), None);
+    assert_ne!(
+        (status, after.0),
+        (204, 200),
+        "forget reported success but the same id was readable"
+    );
+    assert_eq!(
+        (status, reply["error"]["code"].as_str()),
+        (409, Some("conflict"))
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    mem.restart();
+    assert_eq!(mem.call("DELETE", &path, Some("scout"), None).0, 409);
+    fs::rename(&duplicate, duplicate.with_extension("bak")).unwrap();
+    assert_eq!(mem.call("DELETE", &path, Some("scout"), None).0, 204);
+    mem.restart();
+    assert_eq!(mem.call("GET", &path, Some("scout"), None).0, 404);
+    assert_eq!(
+        ids(&mem.prime("scout", &event("orchard kitchen"))["cued"]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn preserved_mtime_corrections_reach_search_and_priming() {
+    let mut mem = Mem::start();
+    let id = mem.remember("scout", &json!({"content":"Orchard gate.","kind":"fact"}));
+    let file = mem.mind("scout").join(format!("{id}.md"));
+    let before = fs::metadata(&file).unwrap().modified().unwrap();
+    let old = fs::read_to_string(&file).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&file, old.replace("Orchard", "Kitchen")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(before)
+        .unwrap();
+    mem.restart();
+    assert_eq!(
+        mem.ok("GET", &format!("/v1/memories/{id}"), "scout", None)["content"],
+        "Kitchen gate."
+    );
+    assert_eq!(
+        ids(&mem.prime("scout", &event("orchard"))["cued"]),
+        Vec::<String>::new()
+    );
+    assert_eq!(ids(&mem.prime("scout", &event("kitchen"))["cued"]), [id]);
+    assert_eq!(
+        ids(&mem.prime("pip", &event("kitchen"))["cued"]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn duplicate_conflicts_are_local_to_the_target_id_and_mind() {
+    let mut mem = Mem::start();
+    let id = mem.remember("scout", &json!({"content": "Orchard.", "kind":"fact"}));
+    let path = format!("/v1/memories/{id}");
+    let export = mem.ok("GET", "/v1/export", "scout", None);
+    assert_eq!(
+        mem.ok("POST", "/v1/import", "pip", Some(&export))["imported"],
+        1
+    );
+    let dir = mem.mind("scout");
+    fs::copy(dir.join(format!("{id}.md")), dir.join("second.md")).unwrap();
+    let other = mem.remember("scout", &json!({"content":"Unrelated.", "kind":"fact"}));
+    mem.stop();
+    fs::remove_file(&mem.layout.index).unwrap();
+    mem.restart();
+    assert_eq!(mem.call("DELETE", &path, Some("scout"), None).0, 409);
+    assert_eq!(mem.call("DELETE", &path, Some("pip"), None).0, 204);
+    assert_eq!(
+        mem.call(
+            "DELETE",
+            &format!("/v1/memories/{other}"),
+            Some("scout"),
+            None
+        )
+        .0,
+        204
+    );
+    assert_eq!(mem.call("DELETE", &path, Some("scout"), None).0, 409);
+    assert_eq!(mem.call("GET", &path, Some("pip"), None).0, 404);
+    assert_eq!(mem.call("GET", &path, Some("scout"), None).0, 200);
+}

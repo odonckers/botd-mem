@@ -87,6 +87,14 @@ fn failed(doing: impl fmt::Display) -> impl FnOnce(io::Error) -> StartError {
     }
 }
 
+fn bind(layout: &Layout) -> Result<Socket, StartError> {
+    match std::env::var_os("BOTD_MEM_ACCESS_FILE") {
+        Some(policy) => Socket::bind_scoped(&layout.socket, Path::new(&policy)),
+        None => Socket::bind(&layout.socket),
+    }
+    .map_err(Into::into)
+}
+
 /// A started botd-mem: the index is open and the socket bound.
 pub struct Daemon {
     socket: Socket,
@@ -100,7 +108,23 @@ impl Daemon {
     /// running and is refused.
     /// Call it inside a Tokio runtime.
     pub fn start(layout: &Layout, settings: Settings) -> Result<Self, StartError> {
-        let socket = Socket::bind(&layout.socket)?;
+        Self::open(layout, settings, bind(layout)?)
+    }
+
+    /// Start the CLI server, migrating legacy data only after policy validation
+    /// and exclusive socket binding. Call inside a Tokio runtime.
+    pub fn start_migrating(layout: &Layout, settings: Settings) -> Result<Self, StartError> {
+        let socket = bind(layout)?;
+        for (from, to) in layout
+            .move_from_botmemd()
+            .map_err(failed("moving botmemd's memories"))?
+        {
+            eprintln!("botd-mem: moved {} to {}", from.display(), to.display());
+        }
+        Self::open(layout, settings, socket)
+    }
+
+    fn open(layout: &Layout, settings: Settings, socket: Socket) -> Result<Self, StartError> {
         for dir in [&layout.minds, &layout.minds.join("person")] {
             private_dir(dir).map_err(failed(format!("creating {}", dir.display())))?;
         }
@@ -174,8 +198,20 @@ impl Server for BotdMem {
     }
 }
 
+fn require_directory(dir: &Path) -> io::Result<()> {
+    if dir.symlink_metadata()?.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "Expected a directory without a symbolic link.",
+        ))
+    }
+}
+
 /// Creates `dir` readable only by its owner, or narrows an existing one.
+/// Refuses a symbolic link at the final component.
 pub fn private_dir(dir: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    require_directory(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }

@@ -47,6 +47,9 @@ fn home() -> Result<PathBuf, String> {
 /// Writes botd-mem's unit for `exe`, after removing botmemd's so the two
 /// never serve the same memories, and prints how to start it.
 pub fn install(exe: &Path) -> Result<(), String> {
+    if std::env::var_os("BOTD_MEM_ACCESS_FILE").is_some() {
+        return Err("The generated service cannot preserve BOTD_MEM_ACCESS_FILE. Configure a scoped service explicitly.".to_owned());
+    }
     let home = home()?;
     if Unit::Botmemd.path(&home).exists() {
         uninstall(Unit::Botmemd)?;

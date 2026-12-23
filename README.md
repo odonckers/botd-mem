@@ -24,6 +24,12 @@ botd-mem paths                     # where everything lives
 
 `man botd-mem` lists every command.
 
+## Scoped memory access
+
+With no `BOTD_MEM_ACCESS_FILE`, the server trusts the local account. Do not share that account with untrusted processes. Set it to the absolute path of an owner-only [access policy](https://botd.sh/specs/memory) to restrict requests by agent, credential and operation. For a bot with a stable identity, grant access to `bot-<uuid>` using its UUID. A grant for a display name cannot substitute for this identity. The server checks the policy on each request. A missing or invalid policy prevents startup before socket binding or data migration. Older builds may ignore the variable. Never unset it to recover from a startup failure.
+
+The generic service installer cannot preserve an access policy and refuses installation while the variable is set. Configure the absolute policy path in the service environment for every start. Verify an unauthenticated data request fails and an explicitly authorized request succeeds, including after restart. A capabilities response alone cannot confirm enforcement.
+
 ## Where it keeps things
 
 | What | Path |
@@ -35,6 +41,12 @@ botd-mem paths                     # where everything lives
 | Socket | `$XDG_RUNTIME_DIR/botd-mem/memory.sock`, or `$XDG_STATE_HOME/botd-mem/run/memory.sock` without it |
 
 On first start, `botd-mem` moves the former `botmemd` minds and priming log from botd’s folders and reports the move. It skips each destination that already exists.
+
+Keep each mind and its `forgotten/` archive in real directories. The server refuses symbolic links for these directories and skips symbolic links and files with multiple hard links when indexing memories. Backup and restore stop on linked or special files in the minds tree or at the priming log. Restore accepts empty mind directories and creates files with owner-only permissions. If the backup includes a priming log, move any existing log aside first. A failed copy can leave a partial destination. Keep the data tree private and stable during use, since these checks cannot prevent a local writer from swapping paths during a call.
+
+Keep only one active Markdown file per memory id within a mind. With duplicate ids, one copy is indexed and the others are skipped. Edits apply to the indexed copy only. A cache rebuild can select another copy. Forgetting an ambiguous id returns `409 conflict` without moving any file. Stop concurrent writers, compare the copies and move the unwanted copies out of the active folder before retrying. Forgetting moves the remaining file to `forgotten/`. It does not erase backups or the priming log.
+
+The search cache checks inode, size, modification time and Unix status change time. This catches in-place corrections that preserve the modification time when the filesystem records a distinct status change. The cache rebuilds once on upgrade. On coarse timestamp filesystems prefer atomic file replacement.
 
 ## Configuration
 
@@ -51,7 +63,7 @@ search_chars = 1000           # how many characters of the event the cued layer 
 
 ## Compatibility
 
-botd connects through the [memory protocol](https://botd.sh/specs/memory). This checkout pins `botd-memory-server` in [Cargo.toml](./Cargo.toml). [CI](./.github/workflows/ci.yml) checks the socket with `bot memory check` from that split CLI revision. The unified CLI calls it [`botd memory check`](https://botd.sh/commands#botd-memory-check).
+botd connects through the [memory protocol](https://botd.sh/specs/memory). The published `botd-memory-server` 0.2.0 lacks scoped sockets. This checkout pins a compatible Git revision in [Cargo.toml](./Cargo.toml). [CI](./.github/workflows/ci.yml) runs [`botd memory check`](https://botd.sh/commands#botd-memory-check) from that same revision against a disposable unscoped socket. The scoped tests exercise grants and revocation separately.
 
 ## How botd-mem uses botd-memory-server
 
