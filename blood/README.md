@@ -18,7 +18,7 @@ bash verify.sh ../target/debug/botd-mem
 The script verifies the pinned exchanges.json digest, builds memd and creates
 a temporary botd-mem symlink. It runs the same 24 exchanges against separate
 Rust and Blood sockets. The first request compares discovery explicitly. Blood
-identifies itself as memd and omits export and import. Authorized calls to those routes return 501. A missing grant returns 403 first.
+identifies itself as memd. The calls list must match the fixture exactly.
 The remaining 23 responses must match the reference after binding UUIDs and
 timestamps by record and field, checking decision IDs and recomputing refs,
 token counts and context hashes. The replay uses a separate pair of private
@@ -127,6 +127,31 @@ mind. A Rust index containing other minds can give different scores.
 Custom search windows, citation weights and person or subject ranking
 remain outside the preview. No scores are stored in Markdown or sent
 over the socket.
+
+## Scoped file transfer
+
+GET /v1/export returns a `files` array of `path` and `content` strings in
+filename order for the authenticated mind. Export uses the same supported
+active records as listing. It omits damaged and unsupported records and
+the forgotten archive. Keep separate backups of the original files.
+
+POST /v1/import takes the same body. Grant import only to trusted writers.
+Relative Markdown paths identify the input. The server writes only to the
+canonical filename for the UUID. It accepts the exact Markdown it exports
+and a minimal LF-delimited fact with only `kind = "fact"` between `+++` lines.
+For that minimal form it derives UUIDv5 from the URL namespace and
+`botmemd:import/<mind>/<path>`. As in memlib, the default author is person
+and the source is user_stated. Repeating the import preserves recording time.
+
+Invalid paths and unsupported formats appear in `refused`. A duplicate ID
+in the accepted set returns 409 before writes. Unverifiable active files
+block writes with 500. Each replacement is synced separately, so a later
+I/O failure can leave earlier writes in place. The 1 MiB request limit
+applies to the whole JSON body. Split larger exports before importing.
+
+Run `python3 -B transfer_test.py ../target/debug/botd-mem "$work/memd"`
+to check both directions, including exact Markdown, refusals, conflicts,
+stable IDs, repeated imports, damaged destinations and symlinks.
 
 ## Damaged Markdown
 

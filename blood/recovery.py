@@ -56,8 +56,9 @@ with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as fre
         call(sock, "PATCH", path, dict(content=TEXT))
         assert not call(sock, "GET", "/v1/memories?q=amber")["memories"]
         policy(root, AGENT, CALLS + ["pin", "export", "import"], TOKEN)
-        for method, route in [("GET", "/v1/export"), ("POST", "/v1/import")]:
-            assert call(sock, method, route, status=501)["error"]["code"] == "unsupported"
+        bundle = call(sock, "GET", "/v1/export")
+        assert [f["path"] for f in bundle["files"]] == [mid + ".md"]
+        assert call(sock, "POST", "/v1/import", bundle) == {"imported": 1, "refused": []}
         assert call(sock, "PUT", path+"/pin")["pinned"]
         policy(root, AGENT, [], TOKEN)
         call(sock, "GET", path, status=403)

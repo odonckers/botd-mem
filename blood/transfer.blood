@@ -1,0 +1,128 @@
+namespace memd
+
+@derive(std.Json)
+struct Document { path: str, content: str }
+@derive(std.Json)
+struct Bundle { files: Vec<Document> }
+@derive(std.Json)
+struct Refusal { path: str, message: str }
+@derive(std.Json)
+struct Imported { imported: u64, refused: Vec<Refusal> }
+
+fn export_files(dir: str, agent: str) -> Reply needs { std.os.Libc, std.sys.Fs }
+    fails { std.os.Errno, Invalid, std.sys.IoError } {
+  let files = Vec.new<Document>()
+  for entry in std.sys.Fs.list(dir)? {
+    if !entry.name.ends_with(".md") || entry.name.starts_with(".") { continue }
+    let id = entry.name[0..entry.name.len()-3].clone()
+    let .Some(row) = load(dir, agent, id)? else { continue }
+    let text = row.render(row.fact.content, row.fact.pinned)
+    files.push(Document { path: entry.name.clone(), content: text })
+  }
+  files.sort_by(|a, b| std.text.cmp(a.path, b.path))
+  Reply { status: 200, body: std.json.encode(Bundle { files }) }
+}
+
+fn relative_md(path: str) -> bool {
+  if path.starts_with("/") || path.starts_with("./") || path.contains("\\") { return false }
+  let last = ""
+  for part in path.split("/") {
+    if part == ".." { return false }
+    if !part.is_empty() && part != "." { last = part.clone() }
+  }
+  last.len() > 3 && std.text.ascii_lower_str(last).ends_with(".md")
+}
+
+// RFC 9562 UUIDv5 with the URL namespace and memlib's stable import name.
+fn import_id(agent: str, path: str) -> str fails { std.Malformed } {
+  let name = std.bytes.Bytes.new()
+  name.push_bytes(std.enc.hex_decode_vec("6ba7b8119dad11d180b400c04fd430c8")?)
+  name.push_bytes(std.bytes.of_str("botmemd:import/$agent/$path"))
+  let bytes = std.crypto.sha1(name.view_of())
+  bytes[6] = (bytes[6] & 15) | 80
+  bytes[8] = (bytes[8] & 63) | 128
+  let hex = std.enc.hex_str(bytes[0..16])
+  "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+}
+
+struct Incoming { id: str, text: str, note: Option<str> = .None }
+
+// TOML datetime rendering drops trailing fractional zeroes.
+fn note_time(stamp: str) -> str {
+  if stamp.len() != 24 || !stamp.ends_with("0Z") { return stamp.clone() }
+  let end: u64 = if stamp.ends_with("00Z") { 21 } else { 22 }
+  "${stamp[0..end]}Z"
+}
+
+fn incoming(doc: Document, agent: str, now: str) -> Incoming fails { Invalid, std.Malformed } {
+  let prefix = "+++\nkind = \"fact\"\n+++\n"
+  if doc.content.starts_with(prefix) {
+    let id = import_id(agent, doc.path)?
+    let end = doc.content.len()
+    if end > prefix.len() && doc.content.ends_with("\n") { end = end - 1 }
+    let content = doc.content[prefix.len()..end].clone()
+    let text = note_markdown(id, now, content, false, false)
+    return Incoming { id, text, note: .Some(content) }
+  }
+  let row = declared_fact(doc.content, agent)?
+  Incoming { id: row.fact.id, text: doc.content.clone() }
+}
+
+fn import_files(dir: str, agent: str, body: str, obj: std.json.Cursor) -> Reply
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock }
+    fails { std.os.Errno, Invalid, std.sys.IoError, std.json.Bad } {
+  if obj.kind()? != .Object { return bad("The body must be a JSON object.") }
+  let input: Option<Bundle> = try std.json.decode<Bundle>(body)
+  let .Some(bundle) = input else {
+    return bad("`files` must be a list of files, each with a string `path` and `content`.")
+  }
+  let now = note_time(timestamp(std.time.wall_ns()))
+  let refused = Vec.new<Refusal>()
+  let accepted = Vec.new<Incoming>()
+  let positions = Map.new<str, u64>()
+  for doc in bundle.files {
+    if !relative_md(doc.path) {
+      refused.push(Refusal { path: doc.path.clone(), message: "The path is not a relative path to a .md file." })
+      continue
+    }
+    let parsed: Option<Incoming> = try incoming(doc, agent, now)
+    let .Some(row) = parsed else {
+      let message = if !doc.content.starts_with("+++\n") && !doc.content.starts_with("+++\r\n") {
+        "The file does not start with a +++ line."
+      } else { "Only canonical fact Markdown is supported." }
+      refused.push(Refusal { path: doc.path.clone(), message })
+      continue
+    }
+    if row.text.len() > 1048576 {
+      refused.push(Refusal { path: doc.path.clone(), message: "The stored file would exceed 1 MiB." })
+      continue
+    }
+    if positions.contains(row.id) {
+      return error(409, "conflict", "Two files have the id ${row.id}; nothing was imported.")
+    }
+    positions.insert(row.id.clone(), accepted.len())
+    accepted.push(move row)
+  }
+
+  // Verify the entire active set before using a UUID as a destination.
+  let unchanged = Set.new<str>()
+  if !accepted.is_empty() {
+    for entry in std.sys.Fs.list(dir)? {
+      if entry.name.starts_with(".") || !std.text.lower(entry.name).ends_with(".md") { continue }
+      let id = entry.name[0..entry.name.len()-3].clone()
+      if entry.name != "$id.md" { fail Invalid {} }
+      let .Some(existing) = load(dir, agent, id)? else { fail Invalid {} }
+      let .Some(i) = positions.lookup(id) else { continue }
+      if accepted[i].note is .Some(content) {
+        accepted[i].text = note_markdown(id, existing.stamp, content, false, false)
+      }
+      if accepted[i].text == existing.render(existing.fact.content, existing.fact.pinned) {
+        let _ = unchanged.insert(id.clone())
+      }
+    }
+  }
+  for row in accepted {
+    if !unchanged.contains(row.id) { save(dir, row.id, row.text)? }
+  }
+  Reply { status: 200, body: std.json.encode(Imported { imported: accepted.len(), refused }) }
+}

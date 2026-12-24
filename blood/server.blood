@@ -82,16 +82,13 @@ fn read_request(home: Home, fd: std.os.Fd) -> Request
 fn dispatch(home: Home, r: Request) -> Reply
     needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
   if r.public() {
-    return Reply { status: 200, body: "{\"protocol\":\"0.1\",\"priming\":\"0.6-draft\",\"server\":{\"name\":\"memd\",\"version\":\"0.1.0\"},\"calls\":[\"prime\",\"remember\",\"list\",\"read\",\"edit\",\"pin\",\"forget\"]}" }
+    return Reply { status: 200, body: "{\"protocol\":\"0.1\",\"priming\":\"0.6-draft\",\"server\":{\"name\":\"memd\",\"version\":\"0.1.0\"},\"calls\":[\"prime\",\"remember\",\"list\",\"read\",\"edit\",\"pin\",\"forget\",\"export\",\"import\"]}" }
   }
   let call = operation(r)
   let allowed = authorized(home, r, call) && (call.is_empty() || r.own_mind())
   std.sys.Stdio.eprintln("memory call=$call allowed=$allowed")
   if !allowed { return denied() }
   if call.is_empty() { return error(404, "not_found", "No such route.") }
-  if call == "export" || call == "import" {
-    return error(501, "unsupported", "This server does not offer `$call`.")
-  }
   try {
     let dir = "${home.minds}/${r.agent}"
     directory(dir)?
