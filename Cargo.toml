@@ -16,9 +16,9 @@ name = "botd-mem"
 path = "src/main.rs"
 
 [dependencies]
-memlib = { git = "https://github.com/odonckers/memlib", rev = "397cd7dd580c8f561e34c55130a600b81a1c3dd3" }
+memlib = { git = "https://github.com/odonckers/memlib", rev = "98afd67c13789e12dc063c4d248c9a732b49e7fe" }
 # Pin the scoped socket implementation until the next crates.io release.
-botd-memory-server = { git = "https://github.com/odonckers/botd", rev = "3454964f51d157e7598460c45e34587d0b9a8345" }
+botd-memory-server = { git = "https://github.com/odonckers/botd", rev = "65582302424c758eebd4ab4dd0959873c4c03a49" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 rustix = { version = "1", features = ["process"] }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
