@@ -125,6 +125,8 @@ fn route(r: Request, call: str, dir: str) -> Reply
     let _ = std.json.decode_value_bytes(bytes, 64)?
   }
   let obj = std.json.Cursor.new(bytes)
+  if call == "export" { return export_files(dir, r.agent)? }
+  if call == "import" { return import_files(dir, r.agent, r.body, obj)? }
   if call == "remember" {
     let kind = obj.field("kind")?.as_str() ?? ""
     if !valid_kind(kind) { return bad("`kind` must be episode, fact, intent or trait.") }
@@ -139,7 +141,7 @@ fn route(r: Request, call: str, dir: str) -> Reply
     if !fields(obj, ["kind", "content"])? { return bad("Expected kind and content.") }
     if kind != "fact" { return unsupported() }
     let id = std.Uuid.v7()?.text()
-    save(dir, id, timestamp(std.time.wall_ns()), content, false)?
+    save(dir, id, markdown(id, timestamp(std.time.wall_ns()), content, false))?
     return Reply { status: 201, body: "{\"id\":\"$id\"}" }
   }
   if call == "list" { return list_facts(dir, r)? }
@@ -220,7 +222,7 @@ fn route(r: Request, call: str, dir: str) -> Reply
       content = obj.field("content")?.as_str()?
       if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
     }
-    save(dir, id, record.stamp, content, pinned)?
+    save(dir, id, record.render(content, pinned))?
     let .Some(saved) = load(dir, r.agent, id)? else { fail Invalid {} }
     record = move saved
   }

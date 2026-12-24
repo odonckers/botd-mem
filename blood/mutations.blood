@@ -7,14 +7,18 @@ fn declared_id(path: str, agent: str) -> str needs { std.os.Libc, std.sys.Fs }
   let st = std.os.lstat(path)?
   if std.sys.stat_nlink(st) != 1 || std.sys.stat_mode(st) != 0o100600 { fail Invalid {} }
   let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
-  let file = bytes.to_str()?
+  let row = declared_fact(bytes.to_str()?, agent)?
+  row.fact.id
+}
+
+fn declared_fact(file: str, agent: str) -> StoredFact fails { Invalid, std.Malformed } {
   let lines = file.lines()
-  if lines.len() < 2 { fail Invalid {} }
-  let fields = lines[1].split("\"")
+  let pos: u64 = if file.starts_with("+++\nkind = \"fact\"\n") { 2 } else { 1 }
+  if lines.len() <= pos { fail Invalid {} }
+  let fields = lines[pos].split("\"")
   if fields.len() != 3 { fail Invalid {} }
   // Validate the complete supported format with its declared ID, not its basename.
-  let row = parse_fact(file, fields[1], agent, "")?
-  row.fact.id
+  parse_fact(file, fields[1], agent, "")?
 }
 
 fn duplicate_id(dir: str, agent: str, id: str) -> bool needs { std.os.Libc, std.sys.Fs }

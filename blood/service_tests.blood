@@ -54,3 +54,12 @@ test "the query window counts characters and preserves short document tokens" {
   assert terms[0] == "a" && terms[1] == "café"
   assert common("the") && !common("orchard")
 }
+
+test "an import names a path within a mind using the legacy UUID namespace" {
+  let path = "folder/écho.md"
+  assert import_id("scout", path)? == "f67113a8-79b2-5eac-bccd-8aea545c194d"
+  assert import_id("pip", path)? != import_id("scout", path)?
+  assert relative_md(path)
+  assert !relative_md("../escape.md")
+  assert !relative_md("/absolute.md")
+}

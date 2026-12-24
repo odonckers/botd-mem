@@ -50,12 +50,14 @@ fn fit(records: Vec<Fact>, candidates: Vec<Fact>, name: str, why: str, budget: u
     let tag = reference(records, m.id)
     let escaped = m.content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     let day = m.recorded_at[0..10].clone()
-    let block = "<memory ref=\"$tag\" kind=\"fact\" why=\"$why\" source=\"inferred\" trust=\"t2_agent\" by=\"agent\" recorded=\"$day\">\n$escaped\n</memory>"
+    let trust = if m.source_type == "user_stated" { "t1_verified_user" } else { "t2_agent" }
+    let block = "<memory ref=\"$tag\" kind=\"fact\" why=\"$why\" source=\"${m.source_type}\" trust=\"$trust\" by=\"${m.written_by}\" recorded=\"$day\">\n$escaped\n</memory>"
     let cost = tokens(block)
     if (name == "standing" && left > 0) || used + cost > budget { left = left + 1; continue }
     used = used + cost
     blocks.push(move block)
-    let source = Source { mind: Origin { id: m.mind.clone() }, recorded_at: m.recorded_at.clone() }
+    let source = Source { mind: Origin { id: m.mind.clone() }, recorded_at: m.recorded_at.clone(),
+                          source_type: m.source_type.clone(), source_trust: trust, written_by: m.written_by.clone() }
     items.push(Item { why: why.clone(), id: m.id.clone(), content: m.content.clone(), ref: tag, tokens: cost, source })
   }
   let text = ""
