@@ -70,8 +70,13 @@ Header lines require CRLF. Bare CR, LF and other disallowed controls fail
 with 400 before authorization. Only spaces and horizontal tabs are stripped.
 
 The socket is `$XDG_RUNTIME_DIR/botd-mem/memory.sock`. The data root is
-`$HOME/.local/share/botd-mem/minds`. The executable alias in verify.sh
-supports serve only. Keep Rust installed for its other commands.
+`$HOME/.local/share/botd-mem/minds`. Use `memd paths` to print
+the five tab-separated layout entries without creating files. It follows
+absolute XDG overrides and falls back to the state directory for the socket
+when XDG_RUNTIME_DIR is unset or relative. The disposable `serve` command
+still requires the private home and runtime settings above. It uses the
+default data directory. Keep XDG_DATA_HOME unset in this test environment.
+The executable alias in verify.sh supports paths and serve only.
 
 - POST /v1/memories creates an inferred, agent-written fact with a UUIDv7.
   GET and PATCH /v1/memories/{id} read and replace its content. DELETE moves

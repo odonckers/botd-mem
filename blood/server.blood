@@ -127,10 +127,9 @@ fn serve_one(home: Home, fd: std.os.Fd)
 
 fn run() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { Invalid, std.os.Errno, std.sys.IoError, std.json.Bad, std.Malformed } {
-  let args = std.os.args()
   let root = std.sys.Env.var("MEMD_TEST_HOME") ?? ""
   let access = std.sys.Env.var("BOTD_MEM_ACCESS_FILE") ?? ""
-  if args.len() != 1 || args[0] != "serve" || !root.starts_with("/") || root == "/" ||
+  if !root.starts_with("/") || root == "/" ||
       root != (std.sys.Env.var("HOME") ?? "") || root != (std.sys.Env.var("XDG_RUNTIME_DIR") ?? "") ||
       !access.starts_with("/") || !std.os.exists(root)? { fail Invalid {} }
   directory(root)?
@@ -165,8 +164,14 @@ fn run() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Ra
   }
 }
 
-/// Run the scoped fact service in an explicitly selected disposable home.
+/// Print the XDG layout or serve an explicitly selected disposable home.
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+  let args = std.os.args()
+  if args.len() == 1 && args[0] == "paths" { return show_paths() }
+  if args.len() != 1 || args[0] != "serve" {
+    std.sys.Stdio.eprintln("Usage: memd <paths|serve>")
+    return 2
+  }
   try { run()?; 0 } catch {
     _ => { std.sys.Stdio.eprintln("memd: check serve arguments, private test home, socket and access policy."); 1 },
   }

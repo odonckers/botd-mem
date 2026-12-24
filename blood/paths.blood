@@ -1,0 +1,30 @@
+namespace memd
+
+fn join_path(base: str, tail: str) -> str {
+  if base.is_empty() || base.ends_with("/") { return "$base$tail" }
+  "$base/$tail"
+}
+
+fn xdg(name: str, home: str, fallback: str) -> str needs { std.sys.Env } {
+  let base = std.sys.Env.var(name) ?? ""
+  if base.starts_with("/") { return base }
+  join_path(home, fallback)
+}
+
+fn show_paths() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+  let .Some(home) = std.sys.Env.var("HOME") else {
+    std.sys.Stdio.eprintln("botd-mem: HOME is not set")
+    return 1
+  }
+  let config = join_path(xdg("XDG_CONFIG_HOME", home, ".config"), "botd-mem/config.toml")
+  let minds = join_path(xdg("XDG_DATA_HOME", home, ".local/share"), "botd-mem/minds")
+  let state = join_path(xdg("XDG_STATE_HOME", home, ".local/state"), "botd-mem")
+  let index = join_path(xdg("XDG_CACHE_HOME", home, ".cache"), "botd-mem/index.db")
+  let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+  let socket = if runtime.starts_with("/") { join_path(runtime, "botd-mem/memory.sock") }
+    else { "$state/run/memory.sock" }
+  let output = "config\t$config\nminds\t$minds\nlog\t$state/primings.jsonl\nindex\t$index\nsocket\t$socket\n"
+  try { std.sys.Stdio.write_out(std.bytes.of_str(output))?; 0 } catch {
+    _ => { std.sys.Stdio.eprintln("memd: cannot write paths"); 1 },
+  }
+}
