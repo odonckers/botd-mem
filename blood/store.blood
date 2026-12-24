@@ -8,14 +8,14 @@ struct Fact {
   source_type: str = "inferred", written_by: str = "agent", payload: Map<str, str> = Map.new(),
 }
 
-fn markdown(id: str, recorded: str, content: str) -> str {
+fn markdown(id: str, recorded: str, content: str, pinned: bool) -> str {
   let header = "+++\nid = \"$id\"\nkind = \"fact\"\nrecorded_at = $recorded\n"
-  header.push("written_by = \"agent\"\nsource_type = \"inferred\"\npinned = false\nsubject_ids = []\n+++\n")
+  header.push("written_by = \"agent\"\nsource_type = \"inferred\"\npinned = $pinned\nsubject_ids = []\n+++\n")
   "$header$content\n"
 }
 
 // Keep the parsed instant out of the Markdown and JSON representations.
-struct StoredFact { fact: Fact, recorded: std.time.Timestamp }
+struct StoredFact { fact: Fact, recorded: std.time.Timestamp, stamp: str }
 
 // Accept only the exact subset we can edit losslessly.
 fn parse_fact(file: str, id: str, agent: str, updated: str) -> StoredFact fails { Invalid, std.Malformed } {
@@ -24,16 +24,22 @@ fn parse_fact(file: str, id: str, agent: str, updated: str) -> StoredFact fails 
   if lines.len() < 9 || !lines[3].starts_with("recorded_at = ") { fail Invalid {} }
   let stamp = lines[3][14..lines[3].len()].clone()
   let recorded = std.time.parse_rfc3339(stamp)?
-  let prefix = markdown(id, stamp, "")
+  let pinned = lines[6] == "pinned = true"
+  let prefix = markdown(id, stamp, "", pinned)
   let start = prefix.len() - 1
   if !file.starts_with(prefix[0..start]) || !file.ends_with("\n") || file.len() <= start { fail Invalid {} }
-  let fact = Fact { id: id.clone(), mind: agent.clone(), recorded_at: stamp, updated_at: updated.clone(),
+  let fact = Fact { pinned, id: id.clone(), mind: agent.clone(), recorded_at: timestamp(recorded.ns), updated_at: updated.clone(),
                     content: file[start..file.len()-1].clone() }
-  StoredFact { fact, recorded }
+  StoredFact { fact, recorded, stamp }
 }
 
 fn timestamp(ns: i64) -> str {
-  std.time.format_rfc3339(std.time.Timestamp { ns: ns / 1000000 * 1000000 })
+  let utc = std.time.format_rfc3339(std.time.Timestamp { ns })
+  let base = utc[0..19].clone()
+  let millis = ((ns % 1000000000 + 1000000000) % 1000000000) / 1000000
+  if millis == 0 { return "${base}Z" }
+  let padded = "${millis + 1000}"
+  "$base.${padded[1..4]}Z"
 }
 
 fn directory(path: str) needs { std.os.Libc } fails { std.os.Errno, Invalid } {
@@ -58,8 +64,8 @@ fn load(dir: str, agent: str, id: str) -> Option<StoredFact> needs { std.os.Libc
   row
 }
 
-fn save(dir: str, id: str, recorded: str, content: str) needs { std.os.Libc } fails { std.os.Errno } {
-  let body = markdown(id, recorded, content)
+fn save(dir: str, id: str, recorded: str, content: str, pinned: bool) needs { std.os.Libc } fails { std.os.Errno } {
+  let body = markdown(id, recorded, content, pinned)
   std.os.replace_file_bytes_with_mode(std.bytes.of_str("$dir/$id.md"), std.bytes.of_str(body), .Synced, 0o600)?
 }
 

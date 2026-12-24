@@ -139,7 +139,7 @@ fn route(r: Request, call: str, dir: str) -> Reply
     if !fields(obj, ["kind", "content"])? { return bad("Expected kind and content.") }
     if kind != "fact" { return unsupported() }
     let id = std.Uuid.v7()?.text()
-    save(dir, id, timestamp(std.time.wall_ns()), content)?
+    save(dir, id, timestamp(std.time.wall_ns()), content, false)?
     return Reply { status: 201, body: "{\"id\":\"$id\"}" }
   }
   if call == "list" { return list_facts(dir, r)? }
@@ -165,6 +165,7 @@ fn route(r: Request, call: str, dir: str) -> Reply
       std.json.Bad { .. } => return bad("`standing_hash` must be a string of at most 100 characters."),
     }
     if characters(cached) > 100 { return bad("`standing_hash` must be a string of at most 100 characters.") }
+    let standing: u64 = 1500
     let limit: u64 = 1500
     if obj.opt_field("budget")? is .Some(budget) {
       if budget.kind()? != .Object { return bad("Invalid budget.") }
@@ -173,18 +174,20 @@ fn route(r: Request, call: str, dir: str) -> Reply
         if budget.opt_field(key)? is .Some(entry) {
           let amount = entry.as_u64() ?? 20001
           if amount > 20000 { return bad("Each layer of `budget` must be a whole number from 0 to 20000.") }
+          if key == "standing" { standing = amount }
           if key == "cued" { limit = amount }
         }
       }
     }
     let index = rebuild(dir, r.agent)?
-    return Reply { status: 200, body: prime(index, text, limit, cached, std.Uuid.v7()?.text()) }
+    return Reply { status: 200, body: prime(index, text, standing, limit, cached, std.Uuid.v7()?.text()) }
   }
-  let raw = r.path[13..r.path.len()].clone()
+  let end = if call == "pin" { r.path.len() - 4 } else { r.path.len() }
+  let raw = r.path[13..end].clone()
   let parsed = try std.Uuid.parse(raw)
   let .Some(uid) = parsed.ok() else { return bad("A memory id must be a UUID.") }
   let id = uid.text()
-  if (call == "forget" || call == "edit") && duplicate_id(dir, r.agent, id)? {
+  if call != "read" && duplicate_id(dir, r.agent, id)? {
     if call == "forget" {
       return error(409, "conflict", "Resolve duplicate files for memory $id before forgetting it.")
     }
@@ -206,14 +209,18 @@ fn route(r: Request, call: str, dir: str) -> Reply
     std.os.sync_dir(dir)?
     return Reply { status: 204, body: "" }
   }
-  if call == "edit" {
-    if obj.opt_field("kind")? is .Some(value) {
-      if !valid_kind(value.as_str() ?? "") { return bad("`kind` must be episode, fact, intent or trait.") }
+  let pinned = if call == "pin" { r.method == "PUT" } else { record.fact.pinned }
+  if call == "edit" || pinned != record.fact.pinned {
+    let content = record.fact.content.clone()
+    if call == "edit" {
+      if obj.opt_field("kind")? is .Some(value) {
+        if !valid_kind(value.as_str() ?? "") { return bad("`kind` must be episode, fact, intent or trait.") }
+      }
+      if !fields(obj, ["content"])? { return unsupported() }
+      content = obj.field("content")?.as_str()?
+      if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
     }
-    if !fields(obj, ["content"])? { return unsupported() }
-    let content = obj.field("content")?.as_str()?
-    if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
-    save(dir, id, record.fact.recorded_at, content)?
+    save(dir, id, record.stamp, content, pinned)?
     let .Some(saved) = load(dir, r.agent, id)? else { fail Invalid {} }
     record = move saved
   }

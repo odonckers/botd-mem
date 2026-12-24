@@ -12,7 +12,7 @@ def check(blood, rust=None):
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
         token = "ab" * 32
-        policy(home, "scout", ["remember", "read", "edit", "forget", "list", "prime_with_person"], token)
+        policy(home, "scout", ["remember", "read", "edit", "forget", "pin", "list", "prime_with_person"], token)
         mind = home / ".local/share/botd-mem/minds/scout"
         route = "/v1/memories"
 
@@ -50,6 +50,9 @@ def check(blood, rust=None):
                 assert recall() == baseline
                 assert call("GET", route + "/" + bad, 404)["error"]["code"] == "not_found"
                 for uid in (bad, good):
+                    for method in ("PUT", "DELETE"):
+                        assert call(method, route + "/" + uid + "/pin", 500)["error"]["code"] == "internal"
+                        assert snapshot() == before
                     for method, body in (("PATCH", {"content": "changed"}), ("DELETE", {})):
                         assert call(method, route + "/" + uid, 500, **body)["error"]["code"] == "internal"
                         assert snapshot() == before

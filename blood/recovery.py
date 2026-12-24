@@ -36,12 +36,13 @@ def check(server, home, mid):
     with ExitStack() as stack:
         sock = start(stack, server, home)
         record = call(sock, "GET", "/v1/memories/" + mid)
+        assert record["pinned"]
         assert record["content"] == TEXT and record["id"] == mid
         result = call(sock, "GET", "/v1/memories?q=orchard")
         assert result["memories"] == [record]
         prime = call(sock, "POST", "/v1/prime", {"event": {"text": "orchard"}})
-        assert prime["cued"]["items"][0]["id"] == mid
-        assert prime["cued"]["items"][0]["content"] == TEXT
+        assert prime["standing"]["items"][0]["id"] == mid
+        assert prime["standing"]["items"][0]["content"] == TEXT
         return prime["context_hash"]
 
 
@@ -55,8 +56,9 @@ with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as fre
         call(sock, "PATCH", path, dict(content=TEXT))
         assert not call(sock, "GET", "/v1/memories?q=amber")["memories"]
         policy(root, AGENT, CALLS + ["pin", "export", "import"], TOKEN)
-        for method, route in [("GET", "/v1/export"), ("POST", "/v1/import"), ("PUT", path+"/pin")]:
+        for method, route in [("GET", "/v1/export"), ("POST", "/v1/import")]:
             assert call(sock, method, route, status=501)["error"]["code"] == "unsupported"
+        assert call(sock, "PUT", path+"/pin")["pinned"]
         policy(root, AGENT, [], TOKEN)
         call(sock, "GET", path, status=403)
     with ExitStack() as stack:

@@ -33,14 +33,20 @@ fn list_facts(dir: str, r: Request) -> Reply needs { std.os.Libc, std.sys.Fs }
   let offset = try { std.num.parse_u64(cursor)? } catch {
     std.Malformed { .. } | std.Overflow { .. } => return bad("`cursor` is not one this server gave."),
   }
-  // This store has only unpinned facts. Apply filters before pagination.
   let matches = Vec.new<Fact>()
-  if !pinned && (kinds.is_empty() || kinds.contains("fact")) {
+  if kinds.is_empty() || kinds.contains("fact") {
     let index = rebuild(dir, r.agent)?
     match query {
       .None => { matches = index.records },
       .Some(text) => { if !text.is_empty() { matches = index.search(text, text.len()) } },
     }
+  }
+  if pinned {
+    let selected = Vec.new<Fact>()
+    for fact in move matches {
+      if fact.pinned { selected.push(move fact) }
+    }
+    matches = move selected
   }
   let start = std.num.min(offset, matches.len())
   let end = std.num.min(start + limit, matches.len())

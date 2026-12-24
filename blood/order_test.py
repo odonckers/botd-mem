@@ -65,8 +65,6 @@ def run(server, wire_stamps):
         print("recorded order, ties, edit and revocation passed", server)
 
 
-# Rust renders UTC milliseconds. Blood returns the original front matter spelling.
-rust, blood = sys.argv[1:]
-run(rust, ["2026-01-01T00:00:00.260Z"] * 2 + ["2026-01-01T00:00:00.200Z"] * 3
-    + ["2026-01-01T00:00:00Z"])
-run(blood, [stamp for _, stamp in STAMPS])
+for server in sys.argv[1:]:
+    run(server, ["2026-01-01T00:00:00.260Z"] * 2 + ["2026-01-01T00:00:00.200Z"] * 3
+        + ["2026-01-01T00:00:00Z"])

@@ -185,8 +185,8 @@ def replay(args):
                 assert actual["updated_at"] != previous
             if args.preview and path == "/v1/capabilities":
                 expected["body"]["server"]["name"] = "memd"
-                expected["body"]["calls"] = ["prime", "remember", "list", "read", "edit", "forget"]
-                print("DIFF discovery: memd omits pin, export, import")
+                expected["body"]["calls"] = ["prime", "remember", "list", "read", "edit", "pin", "forget"]
+                print("DIFF discovery: memd omits export, import")
             want = bind(expected.get("body"), actual, ids, times)
             if path == "/v1/prime" and status == 200:
                 assert actual["decision_id"] not in decisions
