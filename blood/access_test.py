@@ -1,13 +1,15 @@
 """Check policy replacement while the service receives a write."""
 from contextlib import ExitStack
-from http.client import HTTPResponse
+from http.client import HTTPConnection, HTTPResponse
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 from replay import exchange, policy, start
 
@@ -40,6 +42,30 @@ with ExitStack() as stack:
         if status == 200:
             assert body["memories"] == []
 
+    listing(200)
+    policy(root, agent, [], token)
+    payload = '{"kind":"fact","content":"denied"}'
+    send = HTTPConnection.send
+    broken = []
+
+    def after_close(client, data):
+        if data != payload.encode():
+            return send(client, data)
+        # Hold the body until the real server rejects the headers and closes.
+        poll = select.poll()
+        poll.register(client.sock, select.POLLHUP)
+        assert any(events & select.POLLHUP for _, events in poll.poll(3000))
+        try:
+            send(client, data)
+        except BrokenPipeError:
+            broken.append(True)
+            raise
+
+    with patch.object(HTTPConnection, "send", after_close):
+        result = exchange(None, sock, agent, token, "POST", path, payload)
+    assert broken == [True]
+    assert result == (403, {"error": {"code": "forbidden", "message": "Memory access denied."}})
+    replace(file, valid)
     listing(200)
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(3)

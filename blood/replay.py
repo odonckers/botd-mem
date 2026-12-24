@@ -63,8 +63,20 @@ def exchange(client, sock, agent, token, method, path, body):
     elif token:
         headers["Authorization"] = "Bearer " + token
     try:
-        conn.request(method, path, body.encode(), headers)
-        response = conn.getresponse()
+        payload = body.encode()
+        headers["Content-Length"] = str(len(payload))
+        conn.request(method, path, headers=headers)
+        try:
+            if payload:
+                conn.send(payload)
+        except BrokenPipeError:
+            # A revoked grant can close the socket before the body write.
+            # Only a queued denial can explain this race. Never retry a write.
+            response = conn.getresponse()
+            if response.status != 403:
+                raise
+        else:
+            response = conn.getresponse()
         data = response.read()
         return response.status, json.loads(data) if data else None
     finally:
