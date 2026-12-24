@@ -53,9 +53,29 @@ def run(server):
         assert not call("GET", MEMORIES)["memories"]
         print("priming and memory validation passed", server)
 
-        first = call("POST", MEMORIES, dict(kind="fact", content="amber"), 201)["id"]
+        first = call("POST", MEMORIES, dict(kind="fact", content="amber test"), 201)["id"]
         time.sleep(.025)
         second = call("POST", MEMORIES, dict(kind="fact", content="violet"), 201)["id"]
+
+        def page(query, expected, next_cursor=None):
+            answer = call("GET", MEMORIES + "?" + query)
+            assert [m["id"] for m in answer["memories"]] == expected, query
+            assert answer["next"] == next_cursor, answer
+
+        for query in ("limit=50", "limit=500", "mind=scout&limit=50", "pinned=false",
+                      "kind=episode&kind=fact", "cursor=0", "extra=1"):
+            page(query, [second, first])
+        page("limit=1", [second], "1")
+        page("cursor=1&limit=1", [first])
+        page("cursor=100", [])
+        page("q=test&limit=50", [first])
+        page("q=%61mber&limit=50", [first])
+        page("q=", [])
+        page("kind=trait", [])
+        page("pinned=true", [])
+        for query in ("limit=0", "limit=501", "limit=abc", "kind=wrong", "pinned=1", "cursor=bad"):
+            call("GET", MEMORIES + "?" + query, status=400)
+        print("list queries passed", server)
 
         for target in ("mind=person", "mind=chief", "mind=scout&mind=scout", "m%69nd=person"):
             for method, path in [("GET", MEMORIES), ("GET", MEMORIES+"/"+first),
@@ -71,6 +91,19 @@ def run(server):
         call("GET", MEMORIES+"/"+first+"?mind=scout")
         assert len(call("GET", MEMORIES)["memories"]) == 2
         print("authorization ordering passed", server)
+
+        ids = {first, second}
+        for i in range(49):
+            saved = call("POST", MEMORIES, dict(kind="fact", content=f"item {i}"), 201)
+            ids.add(saved["id"])
+        initial = call("GET", MEMORIES + "?limit=50")
+        assert len(initial["memories"]) == 50 and initial["next"] == "50"
+        final = call("GET", MEMORIES + "?cursor=50&limit=50")
+        assert len(final["memories"]) == 1 and final["next"] is None
+        assert {m["id"] for m in initial["memories"] + final["memories"]} == ids
+        full = call("GET", MEMORIES + "?limit=500")
+        assert full["memories"] == initial["memories"] + final["memories"]
+        print("multi-page listing passed", server)
 
 
 for executable in sys.argv[1:]:

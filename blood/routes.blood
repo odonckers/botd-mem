@@ -142,23 +142,15 @@ fn route(r: Request, call: str, dir: str) -> Reply
     save(dir, id, timestamp(std.time.wall_ns()), content)?
     return Reply { status: 201, body: "{\"id\":\"$id\"}" }
   }
-  if call == "list" {
-    let query = ""
-    for param in r.query {
-      if param.key == "q" { query = param.value.clone() }
-    }
-    let index = rebuild(dir, r.agent)?
-    let matches = index.search(query)
-    if matches.len() > 50 { return unsupported() }
-    let data = std.json.encode(matches)
-    return Reply { status: 200, body: "{\"memories\":$data,\"next\":null}" }
-  }
+  if call == "list" { return list_facts(dir, r)? }
   if call == "prime_with_person" {
     if obj.opt_field("channel_id")? is .Some(channel) {
       if !valid_uuid(channel) { return bad("`channel_id` must be a UUID.") }
     }
     let event = obj.field("event")?
-    let text = try { event.opt_str("text")? ?? "" } catch { std.json.Bad { .. } => "" }
+    let text = try { event.opt_str("text")? ?? "" } catch {
+      std.json.Bad { .. } => return bad("`event.text` must be a string of 1 to 20000 characters."),
+    }
     if !valid_content(text) { return bad("`event.text` must be a string of 1 to 20000 characters.") }
     if event.opt_field("kind")? is .Some(value) {
       let kind = value.as_str() ?? ""

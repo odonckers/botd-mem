@@ -24,6 +24,11 @@ timestamps by record and field, checking decision IDs and recomputing refs,
 token counts and context hashes. The replay uses a separate pair of private
 homes for each run. Keep Python assertions enabled.
 
+The script also runs protocol_test.py against both servers for input validation,
+scoped grants and pagination across 51 records. framing_test.py sends raw bytes
+to Blood. A bare LF after Memory-Agent yields 400 before authorization in
+Blood. The pinned Rust listener rejects this case with 403.
+
 To repeat through the standalone SDK, build a pinned client outside this tree:
 
 ```sh
@@ -54,13 +59,19 @@ supports serve only. Keep Rust installed for its other commands.
 - POST /v1/memories creates an inferred, agent-written fact with a UUIDv7.
   GET and PATCH /v1/memories/{id} read and replace its content. DELETE moves
   it to forgotten/. The writer syncs the staged file and parent directory.
-  Invalid kinds and out-of-range payload integers return 400. Valid non-fact kinds and payload objects return 501. Only this canonical front matter is editable. Other formats fail closed.
-- GET /v1/memories supports a single optional q. The index rebuilds from
+  Invalid kinds and out-of-range payload integers return 400. Valid non-fact
+  kinds and payload objects return 501. Only canonical fact front matter
+  is editable. Other formats fail closed.
+- GET /v1/memories accepts q, repeated kind, pinned, limit (1–500, default 50)
+  and cursor. Use the returned next string as the next cursor. The index rebuilds from
   active Markdown on each query. Matching uses lowercase alphanumeric words
-  of at least three UTF-8 bytes, any term, newest first. More than 50 hits
-  requires pagination and returns 501 in this preview.
-- POST /v1/prime supports event text, optional validated kind, channel and subject UUIDs, layer budgets and
-  standing_hash. Channel and subject metadata do not rank these unscoped facts. Only the cued layer can contain facts. It uses the legacy
+  of at least three UTF-8 bytes, any term, newest first. A single mind
+  parameter may name only the authenticated agent.
+- POST /v1/prime requires 1 to 20,000 characters of event text. Optional
+  kind must be message, routine or event. The server validates channel and
+  subject UUIDs, layer budgets and standing_hash (up to 100 characters).
+  Channel and subject metadata do not rank these facts. Only the cued layer
+  can contain facts. The service uses the legacy
   botmemd.one-reader.v1 identifier. No person data, standing traits, episodes,
   intents, citation log or cross-turn weighting are implemented.
 - This is a blocking one-request server with a 16 KiB header and 1 MiB
@@ -72,7 +83,7 @@ supports serve only. Keep Rust installed for its other commands.
 1. Keep trusted Rust credential handling until policy races, malformed traffic,
    deadlines, denial of service and the unaudited Blood crypto are reviewed.
 2. Keep Rust for general stores until arbitrary TOML, metadata, linked paths,
-   duplicate IDs, pagination, ranking, all memory kinds and Priming logs pass
+   duplicate IDs, ranking, all memory kinds and Priming logs pass
    differential checks. Never start this preview on a production store.
 3. Backup and restore still require Rust. recovery.py interrupts a real write
    with a file size limit, checks restart through the alias, runs the Rust
