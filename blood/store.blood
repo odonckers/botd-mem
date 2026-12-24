@@ -14,18 +14,22 @@ fn markdown(id: str, recorded: str, content: str) -> str {
   "$header$content\n"
 }
 
+// Keep the parsed instant out of the Markdown and JSON representations.
+struct StoredFact { fact: Fact, recorded: std.time.Timestamp }
+
 // Accept only the exact subset we can edit losslessly.
-fn parse_fact(file: str, id: str, agent: str, updated: str) -> Fact fails { Invalid, std.Malformed } {
+fn parse_fact(file: str, id: str, agent: str, updated: str) -> StoredFact fails { Invalid, std.Malformed } {
   if std.Uuid.parse(id)?.text() != id { fail Invalid {} }
   let lines = file.lines()
   if lines.len() < 9 || !lines[3].starts_with("recorded_at = ") { fail Invalid {} }
   let stamp = lines[3][14..lines[3].len()].clone()
-  let _ = std.time.parse_rfc3339(stamp)?
+  let recorded = std.time.parse_rfc3339(stamp)?
   let prefix = markdown(id, stamp, "")
   let start = prefix.len() - 1
   if !file.starts_with(prefix[0..start]) || !file.ends_with("\n") || file.len() <= start { fail Invalid {} }
-  Fact { id: id.clone(), mind: agent.clone(), recorded_at: stamp, updated_at: updated.clone(),
-         content: file[start..file.len()-1].clone() }
+  let fact = Fact { id: id.clone(), mind: agent.clone(), recorded_at: stamp, updated_at: updated.clone(),
+                    content: file[start..file.len()-1].clone() }
+  StoredFact { fact, recorded }
 }
 
 fn timestamp(ns: i64) -> str {
@@ -39,7 +43,7 @@ fn directory(path: str) needs { std.os.Libc } fails { std.os.Errno, Invalid } {
   if std.sys.stat_uid(st) != uid || std.sys.stat_mode(st) != 0o40700 { fail Invalid {} }
 }
 
-fn load(dir: str, agent: str, id: str) -> Fact needs { std.os.Libc, std.sys.Fs }
+fn load(dir: str, agent: str, id: str) -> StoredFact needs { std.os.Libc, std.sys.Fs }
     fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
   let path = "$dir/$id.md"
   let st = std.os.lstat(path)?
@@ -76,17 +80,21 @@ struct Index { records: Vec<Fact>, postings: Map<str, Vec<u64>> }
 // Rebuild on each query so an edit or a restore cannot leave stale hits.
 fn rebuild(dir: str, agent: str) -> Index needs { std.os.Libc, std.sys.Fs }
     fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
-  let records = Vec.new<Fact>()
+  let stored = Vec.new<StoredFact>()
   for entry in std.sys.Fs.list(dir)? {
     if entry.name.ends_with(".md") {
       let id = entry.name[0..entry.name.len()-3].clone()
-      records.push(load(dir, agent, id)?)
+      stored.push(load(dir, agent, id)?)
     }
   }
-  records.sort_by(|a, b| {
-    if a.recorded_at == b.recorded_at { std.text.cmp(b.id, a.id) }
-    else { std.text.cmp(b.recorded_at, a.recorded_at) }
+  // Match memlib Store::list. Fractions and offsets can spell one instant differently.
+  stored.sort_by(|a, b| {
+    if a.recorded.ns > b.recorded.ns { .Less }
+    else if a.recorded.ns < b.recorded.ns { .Greater }
+    else { std.text.cmp(b.fact.id, a.fact.id) }
   })
+  let records = Vec.new<Fact>()
+  for entry in move stored { records.push(move entry.fact) }
   let postings = Map.new<str, Vec<u64>>()
   for i in 0..records.len() {
     let terms = words(records[i].content)

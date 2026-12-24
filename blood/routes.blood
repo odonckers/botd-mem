@@ -203,8 +203,8 @@ fn route(r: Request, call: str, dir: str) -> Reply
     if !fields(obj, ["content"])? { return unsupported() }
     let content = obj.field("content")?.as_str()?
     if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
-    save(dir, id, record.recorded_at, content)?
+    save(dir, id, record.fact.recorded_at, content)?
     record = load(dir, r.agent, id)?
   }
-  Reply { status: 200, body: std.json.encode(record) }
+  Reply { status: 200, body: std.json.encode(record.fact) }
 }
