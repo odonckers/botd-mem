@@ -117,6 +117,8 @@ event text, memory content or bearer token. Treat its IDs as private.
 The file must be a single-link regular file owned by the service account
 with mode 0600. If the server cannot append and sync the decision, Priming
 fails. A failed response does not guarantee that no bytes were written.
+If the last line lacks a newline, the next append preserves those bytes
+and inserts a newline before the new decision. Both are synced before success.
 Retain the log with its store. There is no automatic rotation.
 
 Run `python3 -B citation_test.py ../target/debug/botd-mem "$work/memd"`

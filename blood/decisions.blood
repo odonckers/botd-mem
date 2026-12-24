@@ -20,7 +20,7 @@ fn append_decision(state: str, decision: Decision) needs { std.os.Libc } fails {
   let folder = "$state/botd-mem"
   directory(folder)?
   let path = "$folder/primings.jsonl"
-  let flags = std.os.O_APPEND | std.os.O_WRONLY | std.os.O_CREAT | std.os.O_NONBLOCK |
+  let flags = std.os.O_APPEND | std.os.O_RDWR | std.os.O_CREAT | std.os.O_NONBLOCK |
               std.os.O_CLOEXEC | std.os.o_nofollow()
   let fd = std.os.open(path, flags, 0o600)?
   defer std.os.close_quiet(move fd)
@@ -29,7 +29,15 @@ fn append_decision(state: str, decision: Decision) needs { std.os.Libc } fails {
   if std.sys.stat_uid(st) != uid || std.sys.stat_nlink(st) != 1 || std.sys.stat_mode(st) != 0o100600 {
     fail Invalid {}
   }
-  let line = std.json.encode(decision)
+  // Keep a torn tail intact, but isolate it from the next JSON object.
+  let size = std.sys.stat_size(st)
+  let line = ""
+  if size > 0 {
+    let tail = [0u8; 1]
+    if fd.pread(mut tail, (size - 1).to_u64())? != 1 { fail Invalid {} }
+    if tail[0] != 10 { line.push("\n") }
+  }
+  line.push(std.json.encode(decision))
   line.push("\n")
   std.os.write_all(fd, std.bytes.of_str(line))?
   std.os.sync(fd)?

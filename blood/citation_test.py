@@ -77,6 +77,19 @@ def run(server):
             assert log.read_text() == text
             log.chmod(0o600)
         stack.close()
+        if server == blood:
+            with log.open("ab") as stream:
+                stream.write(b'{"decision_id":"')
+            damaged = log.read_bytes()
+            sock = start(stack, blood, home)
+            cached = call("/v1/prime", event=event, standing_hash=first["standing"]["hash"])
+            stack.close()
+            recovered = log.read_bytes()
+            assert recovered.startswith(damaged + b"\n"), "torn row absorbed the next decision"
+            line = recovered[len(damaged) + 1:]
+            assert line.endswith(b"\n") and line.count(b"\n") == 1
+            decision = json.loads(line)
+            assert decision["decision_id"] == cached["decision_id"] and decision["items"] == expected
         sock = start(stack, rust, home)
         refs = [expected[-1]["ref"], pinned, "unshown", older]
         episode = call(route, 201, kind="episode", content="Answered about the gate.",
