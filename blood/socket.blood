@@ -1,0 +1,42 @@
+namespace memd
+
+// One absolute deadline per direction. Partial progress never resets the clock.
+fn io_deadline() -> u64 { std.perf.now_ns() + 3000000000 }
+
+fn ready(fd: std.os.Fd, events: i16, deadline: u64) needs { std.os.Libc } fails { std.os.Errno } {
+  loop {
+    let now = std.perf.now_ns()
+    if now >= deadline { fail std.os.Errno { code: std.os.ETIMEDOUT } }
+    let ms = (deadline - now + 999999) / 1000000
+    let batch = std.os.poll_batch_fd(fd.borrow(), events)
+    let n = try { std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), ms.to_i32())? } catch {
+      std.os.Errno { code } if code == std.os.EINTR => continue,
+      _ => ?,
+    }
+    if n > 0 { return }
+  }
+}
+
+fn receive(fd: std.os.Fd, mut buf: [u8], deadline: u64) -> u64 needs { std.os.Libc } fails { std.os.Errno } {
+  loop {
+    ready(fd, std.os.POLLIN, deadline)?
+    try { return std.os.recv(fd, mut buf)? } catch {
+      std.os.Errno { code } if code == std.os.EAGAIN => continue,
+      _ => ?,
+    }
+  }
+}
+
+fn send_reply(fd: std.os.Fd, bytes: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+  let deadline = io_deadline()
+  let at: u64 = 0
+  while at < bytes.len {
+    ready(fd, std.os.POLLOUT, deadline)?
+    let n = try { std.os.send(fd, bytes[at..bytes.len])? } catch {
+      std.os.Errno { code } if code == std.os.EAGAIN => continue,
+      _ => ?,
+    }
+    if n == 0 { fail std.os.Errno { code: std.os.EPIPE } }
+    at = at + n
+  }
+}
