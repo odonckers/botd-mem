@@ -44,6 +44,8 @@ single-link 0600 scoped policy. See replay.py for disposable setup. The service
 checks the kernel peer UID before reading and authorizes each operation after
 receiving its body. Replacing the policy can revoke access during a request.
 Only discovery is anonymous. Use a new connection for each request.
+Header lines require CRLF. Bare CR, LF and other disallowed controls fail
+with 400 before authorization. Only spaces and horizontal tabs are stripped.
 
 The socket is `$XDG_RUNTIME_DIR/botd-mem/memory.sock`. The data root is
 `$HOME/.local/share/botd-mem/minds`. The executable alias in verify.sh

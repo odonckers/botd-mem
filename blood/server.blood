@@ -17,6 +17,13 @@ fn read_request(fd: std.os.Fd) -> Request needs { std.os.Libc }
   }
   let head = std.text.from_utf8_slice(bytes.view_of()[0..end])?
   let lines = head.split("\r\n")
+  // Validate complete CRLF-delimited lines before normalizing any credentials.
+  for line in lines {
+    for j in 0..line.len() {
+      let b = line.byte(j)
+      if (b < 32 && b != 9) || b == 127 { fail Invalid {} }
+    }
+  }
   let first = lines[0].split(" ")
   if first.len() != 3 || first[2] != "HTTP/1.1" { fail Invalid {} }
   let headers = Map.new<str, str>()
@@ -30,7 +37,8 @@ fn read_request(fd: std.os.Fd) -> Request needs { std.os.Libc }
       if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != 45 { fail Invalid {} }
     }
     if headers.contains(name) || name == "transfer-encoding" { fail Invalid {} }
-    headers.insert(move name, line[colon+1..line.len()].trim())
+    let value = line[colon+1..line.len()].clone()
+    headers.insert(move name, std.text.trim_bytes(value, |b| b == 32 || b == 9))
   }
   let size = headers.lookup("content-length") ?? "0"
   for i in 0..size.len() {
