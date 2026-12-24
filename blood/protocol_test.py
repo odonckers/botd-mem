@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 from replay import exchange, policy, start
 
@@ -51,6 +52,25 @@ def run(server):
             call("POST", MEMORIES, dict(kind="fact", content="test", payload=payload), 400)
         assert not call("GET", MEMORIES)["memories"]
         print("priming and memory validation passed", server)
+
+        first = call("POST", MEMORIES, dict(kind="fact", content="amber"), 201)["id"]
+        time.sleep(.025)
+        second = call("POST", MEMORIES, dict(kind="fact", content="violet"), 201)["id"]
+
+        for target in ("mind=person", "mind=chief", "mind=scout&mind=scout", "m%69nd=person"):
+            for method, path in [("GET", MEMORIES), ("GET", MEMORIES+"/"+first),
+                                 ("PATCH", MEMORIES+"/"+first), ("DELETE", MEMORIES+"/"+first),
+                                 ("POST", "/v1/prime"), ("POST", MEMORIES)]:
+                call(method, path+"?"+target, {}, 403)
+        for method, path in (("GET", "/v1/export"), ("PUT", MEMORIES+"/"+first+"/pin"),
+                             ("POST", "/v1/import"), ("DELETE", MEMORIES+"/"+first+"/pin")):
+            for token in ("", TOKEN):
+                call(method, path, status=403, token=token)
+        call("GET", "/v1/unknown", status=404)
+        call("GET", "/v1/unknown", status=403, token="")
+        call("GET", MEMORIES+"/"+first+"?mind=scout")
+        assert len(call("GET", MEMORIES)["memories"]) == 2
+        print("authorization ordering passed", server)
 
 
 for executable in sys.argv[1:]:

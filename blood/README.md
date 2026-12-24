@@ -18,7 +18,7 @@ bash verify.sh ../target/debug/botd-mem
 The script verifies the pinned exchanges.json digest, builds memd and creates
 a temporary botd-mem symlink. It runs the same 24 exchanges against separate
 Rust and Blood sockets. The first request compares discovery explicitly. Blood
-identifies itself as memd and omits pin, export and import. These return 501.
+identifies itself as memd and omits pin, export and import. Authorized calls to those routes return 501. A missing grant returns 403 first.
 The remaining 23 responses must match the reference after binding UUIDs and
 timestamps by record and field, checking decision IDs and recomputing refs,
 token counts and context hashes. The replay uses a separate pair of private
@@ -41,7 +41,7 @@ Build with `blood build -o "$work/memd"`. Run `"$work/memd" serve` with
 HOME, MEMD_TEST_HOME and XDG_RUNTIME_DIR set to the same absolute, newly
 created 0700 directory. BOTD_MEM_ACCESS_FILE must point at an absolute,
 single-link 0600 scoped policy. See replay.py for disposable setup. The service
-checks the kernel peer UID before reading and authorizes each operation after
+checks the kernel peer UID before reading, authenticates before collecting the body and rechecks each grant after
 receiving its body. Replacing the policy can revoke access during a request.
 Only discovery is anonymous. Use a new connection for each request.
 Header lines require CRLF. Bare CR, LF and other disallowed controls fail

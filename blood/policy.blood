@@ -34,7 +34,7 @@ fn Policy.valid(p: Policy) -> bool {
   let hashes = Set.new<str>()
   let known: Vec<str> = ["list", "read", "edit", "forget", "pin", "export", "import", "remember", "prime_with_person"]
   for g in p.grants {
-    if !valid_agent(g.agent) || !hex64(g.token_sha256) || g.expires <= 0 { return false }
+    if !valid_agent(g.agent) || !hex64(g.token_sha256) || g.expires < 0 { return false }
     if !names.insert(g.agent.clone()) || !hashes.insert(g.token_sha256.clone()) { return false }
     let calls = Set.new<str>()
     for call in g.calls {
@@ -47,7 +47,7 @@ fn Policy.valid(p: Policy) -> bool {
 fn Policy.allows(p: Policy, agent: str, token: str, call: str, now: i64) -> bool {
   if !p.valid() || !hex64(token) { return false }
   for g in p.grants {
-    if g.agent == agent && now < g.expires && g.calls.contains(call) {
+    if g.agent == agent && now < g.expires && (call.is_empty() || g.calls.contains(call)) {
       return std.crypto.ct_eq(std.bytes.of_str(g.token_sha256), std.bytes.of_str(digest(token)))
     }
   }

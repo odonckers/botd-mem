@@ -1,6 +1,39 @@
 namespace memd
 
-struct Request { method: str, path: str, agent: str, token: str, body: str }
+struct Parameter { key: str, value: str }
+struct Request { method: str, path: str, query: Vec<Parameter>, agent: str, token: str, body: str }
+
+fn parameters(target: str) -> Vec<Parameter> {
+  let parts = Vec.new<Parameter>()
+  let mark = target.find("?") ?? target.len()
+  if mark == target.len() { return parts }
+  for pair in target[mark+1..target.len()].clone().split("&") {
+    if pair.is_empty() { continue }
+    let sep = pair.find("=") ?? pair.len()
+    let key = ""
+    let value = ""
+    std.enc.push_percent_decode_form_lossy(mut key, pair[0..sep])
+    if sep < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[sep+1..pair.len()]) }
+    parts.push(Parameter { key, value })
+  }
+  parts
+}
+
+fn Request.own_mind(r: Request) -> bool {
+  let seen = false
+  for param in r.query {
+    if param.key == "mind" {
+      if seen || param.value != r.agent { return false }
+      seen = true
+    }
+  }
+  true
+}
+
+fn Request.public(r: Request) -> bool {
+  r.method == "GET" && r.path == "/v1/capabilities"
+}
+
 struct Reply { status: u64, body: str }
 
 fn error(status: u64, code: str, message: str) -> Reply {
@@ -15,8 +48,13 @@ fn unsupported() -> Reply { error(501, "unsupported", "This operation is unavail
 fn operation(r: Request) -> str {
   if r.method == "POST" && r.path == "/v1/prime" { return "prime_with_person" }
   if r.method == "POST" && r.path == "/v1/memories" { return "remember" }
-  if r.method == "GET" && (r.path == "/v1/memories" || r.path.starts_with("/v1/memories?")) { return "list" }
-  if r.path.starts_with("/v1/memories/") && !r.path.ends_with("/pin") {
+  if r.method == "GET" && r.path == "/v1/memories" { return "list" }
+  if r.method == "GET" && r.path == "/v1/export" { return "export" }
+  if r.method == "POST" && r.path == "/v1/import" { return "import" }
+  if r.path.starts_with("/v1/memories/") {
+    let parts = r.path.split("/")
+    if parts.len() == 5 && parts[4] == "pin" && (r.method == "PUT" || r.method == "DELETE") { return "pin" }
+    if parts.len() != 4 { return "" }
     if r.method == "GET" { return "read" }
     if r.method == "PATCH" { return "edit" }
     if r.method == "DELETE" { return "forget" }
@@ -106,9 +144,8 @@ fn route(r: Request, call: str, dir: str) -> Reply
   }
   if call == "list" {
     let query = ""
-    if r.path.starts_with("/v1/memories?") {
-      if !r.path.starts_with("/v1/memories?q=") || r.path.contains("&") { return denied() }
-      std.enc.push_percent_decode_form(mut query, r.path[15..r.path.len()])?
+    for param in r.query {
+      if param.key == "q" { query = param.value.clone() }
     }
     let index = rebuild(dir, r.agent)?
     let matches = index.search(query)

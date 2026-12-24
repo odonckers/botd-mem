@@ -2,8 +2,20 @@ namespace memd
 
 struct Home { policy: str, minds: str }
 
-fn read_request(fd: std.os.Fd) -> Request needs { std.os.Libc }
-    fails { Invalid, std.os.Errno, std.Malformed } {
+@derive(Copy)
+struct Denied {}
+
+fn authorized(home: Home, r: Request, call: str) -> bool
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+  try {
+    let grants = policy(home.policy)?
+    grants.allows(r.agent, r.token, call, std.time.wall_ns() / 1000000)
+  } catch { _ => { std.sys.Stdio.eprintln("memory policy rejected"); false } }
+}
+
+fn read_request(home: Home, fd: std.os.Fd) -> Request
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { Invalid, Denied, std.os.Errno, std.Malformed } {
   let bytes = std.bytes.Bytes.new()
   let chunk = [0u8; 4096]
   let end: u64 = 0
@@ -36,6 +48,7 @@ fn read_request(fd: std.os.Fd) -> Request needs { std.os.Libc }
       let b = name.byte(j)
       if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != 45 { fail Invalid {} }
     }
+    if headers.contains(name) && (name == "memory-agent" || name == "authorization") { fail Denied {} }
     if headers.contains(name) || name == "transfer-encoding" { fail Invalid {} }
     let value = line[colon+1..line.len()].clone()
     headers.insert(move name, std.text.trim_bytes(value, |b| b == 32 || b == 9))
@@ -46,6 +59,15 @@ fn read_request(fd: std.os.Fd) -> Request needs { std.os.Libc }
   }
   let length = std.num.parse_u64(size) ?? 1048577
   if length > 1048576 { fail Invalid {} }
+  let auth = headers.lookup("authorization") ?? ""
+  let token = if auth.starts_with("Bearer ") { auth[7..auth.len()].clone() } else { "" }
+  let target = first[1].clone()
+  let mark = target.find("?") ?? target.len()
+  let request = Request { method: first[0].clone(), path: target[0..mark].clone(),
+                          query: parameters(target), agent: headers.lookup("memory-agent") ?? "",
+                          token, body: "" }
+  // Authenticate before collecting the body, then reload the grant at dispatch.
+  if !request.public() && !authorized(home, request, "") { fail Denied {} }
   let total = end + 4 + length
   while bytes.len() < total {
     let n = std.os.recv(fd, mut chunk)?
@@ -53,26 +75,23 @@ fn read_request(fd: std.os.Fd) -> Request needs { std.os.Libc }
     bytes.push_bytes(chunk[0..n])
   }
   if bytes.len() != total { fail Invalid {} }
-  let auth = headers.lookup("authorization") ?? ""
-  let token = if auth.starts_with("Bearer ") { auth[7..auth.len()].clone() } else { "" }
-  Request { method: first[0].clone(), path: first[1].clone(), token,
-            agent: headers.lookup("memory-agent") ?? "",
-            body: std.text.from_utf8_slice(bytes.view_of()[end+4..total])? }
+  request.body = std.text.from_utf8_slice(bytes.view_of()[end+4..total])?
+  request
 }
 
 fn dispatch(home: Home, r: Request) -> Reply
     needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-  if r.method == "GET" && r.path == "/v1/capabilities" {
+  if r.public() {
     return Reply { status: 200, body: "{\"protocol\":\"0.1\",\"priming\":\"0.6-draft\",\"server\":{\"name\":\"memd\",\"version\":\"0.1.0\"},\"calls\":[\"prime\",\"remember\",\"list\",\"read\",\"edit\",\"forget\"]}" }
   }
   let call = operation(r)
-  if call.is_empty() { return unsupported() }
-  let allowed = try {
-    let grants = policy(home.policy)?
-    grants.allows(r.agent, r.token, call, std.time.wall_ns() / 1000000)
-  } catch { _ => { std.sys.Stdio.eprintln("memory policy rejected"); false } }
+  let allowed = authorized(home, r, call) && (call.is_empty() || r.own_mind())
   std.sys.Stdio.eprintln("memory call=$call allowed=$allowed")
   if !allowed { return denied() }
+  if call.is_empty() { return error(404, "not_found", "No such route.") }
+  if call == "pin" || call == "export" || call == "import" {
+    return error(501, "unsupported", "This server does not offer `$call`.")
+  }
   try {
     let dir = "${home.minds}/${r.agent}"
     directory(dir)?
@@ -90,9 +109,12 @@ fn serve_one(home: Home, fd: std.os.Fd)
   let .Some(uid) = std.os.current_euid() else { return }
   if std.os.unix_peer(fd)?.uid() != uid { return }
   let reply = try {
-    let r = read_request(fd)?
+    let r = read_request(home, fd)?
     dispatch(home, r)
-  } catch { _ => { std.sys.Stdio.eprintln("memory invalid request"); bad("Invalid HTTP request.") } }
+  } catch {
+    Denied {} => { std.sys.Stdio.eprintln("memory authentication denied"); denied() },
+    _ => { std.sys.Stdio.eprintln("memory invalid request"); bad("Invalid HTTP request.") },
+  }
   let status = reply.status
   let wire = "HTTP/1.1 $status \r\nConnection: close\r\n"
   if status != 204 {

@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as fre
         path = "/v1/memories/" + mid
         call(sock, "PATCH", path, dict(content=TEXT))
         assert not call(sock, "GET", "/v1/memories?q=amber")["memories"]
+        policy(root, AGENT, CALLS + ["pin", "export", "import"], TOKEN)
         for method, route in [("GET", "/v1/export"), ("POST", "/v1/import"), ("PUT", path+"/pin")]:
             assert call(sock, method, route, status=501)["error"]["code"] == "unsupported"
         policy(root, AGENT, [], TOKEN)
