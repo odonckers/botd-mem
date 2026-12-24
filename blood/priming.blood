@@ -71,7 +71,10 @@ fn fit(records: Vec<Fact>, candidates: Vec<Fact>, name: str, why: str, budget: u
 @derive(std.Json)
 struct Standing { hash: str, unchanged: bool, text: str, items: Vec<Item> }
 
-fn prime(index: Index, query: str, standing_budget: u64, budget: u64, cached: str, decision: str) -> str {
+fn prime(index: Index, query: str, standing_budget: u64, budget: u64, cached: str, state: str, agent: str) -> str
+    needs { std.os.Libc, std.sys.Clock, std.sys.Random }
+    fails { Invalid, std.os.Errno } {
+  let decision = std.Uuid.v7()?.text()
   let pins = Vec.new<Fact>()
   for i in 0..index.records.len() {
     let m = index.records[index.records.len() - i - 1]
@@ -86,6 +89,11 @@ fn prime(index: Index, query: str, standing_budget: u64, budget: u64, cached: st
   }
   let hits = fit(index.records, matches, "cued", "matches_event", budget)
   let hash = digest(std.json.encode(Context { cued: hits.layer.text.clone(), standing: fixed.layer.text.clone() }))
+  let logged = Vec.new<Logged>()
+  log_items("standing", fixed.layer.items, mut logged)
+  log_items("cued", hits.layer.items, mut logged)
+  append_decision(state, Decision { decision_id: decision.clone(), agent: agent.clone(),
+                   at: timestamp(std.time.wall_ns()), context_hash: hash.clone(), items: logged })?
   let key = digest(fixed.layer.text)
   let standing = if cached == key { "{\"hash\":\"$key\",\"unchanged\":true}" }
     else { std.json.encode(Standing { hash: key, unchanged: false, text: fixed.layer.text, items: fixed.layer.items }) }
