@@ -18,7 +18,7 @@ bash verify.sh ../target/debug/botd-mem
 The script verifies the pinned exchanges.json digest, builds memd and creates
 a temporary botd-mem symlink. It runs the same 24 exchanges against separate
 Rust and Blood sockets. The first request compares discovery explicitly. Blood
-identifies itself as memd and omits export and import. Authorized calls to those routes return 501. A missing grant returns 403 first.
+identifies itself as memd. The calls list must match the fixture exactly.
 The remaining 23 responses must match the reference after binding UUIDs and
 timestamps by record and field, checking decision IDs and recomputing refs,
 token counts and context hashes. The replay uses a separate pair of private
@@ -103,9 +103,13 @@ The executable alias in verify.sh supports paths and serve only.
   and items while keeping the full context hash. The service uses the legacy
   botmemd.one-reader.v1 identifier. No person data, standing traits, episodes,
   intents, citation log or cross-turn weighting are implemented.
-- This is a blocking one-request server with a 16 KiB header and 1 MiB
-  request body limit. Use a controlled local account. There are no deadlines
-  or concurrent sessions. Keep the filesystem private and stable during use.
+- The server handles one connection at a time. It allows 16 KiB of headers
+  and 1 MiB of request body. One three-second deadline covers receiving both.
+  A separate three-second deadline covers sending the response. A timeout
+  closes the connection. If a reply is incomplete, check the store before
+  retrying a write. The server may already have committed it. These deadlines
+  do not bound store work or prevent a queue of stalled connections.
+  Keep the filesystem private and stable during use.
 
 ## Search and cued Priming
 
@@ -132,6 +136,31 @@ mind. A Rust index containing other minds can give different scores.
 Custom search windows, citation weights and person or subject ranking
 remain outside the preview. No scores are stored in Markdown or sent
 over the socket.
+
+## Scoped file transfer
+
+GET /v1/export returns a `files` array of `path` and `content` strings in
+filename order for the authenticated mind. Export uses the same supported
+active records as listing. It omits damaged and unsupported records and
+the forgotten archive. Keep separate backups of the original files.
+
+POST /v1/import takes the same body. Grant import only to trusted writers.
+Relative Markdown paths identify the input. The server writes only to the
+canonical filename for the UUID. It accepts the exact Markdown it exports
+and a minimal LF-delimited fact with only `kind = "fact"` between `+++` lines.
+For that minimal form it derives UUIDv5 from the URL namespace and
+`botmemd:import/<mind>/<path>`. As in memlib, the default author is person
+and the source is user_stated. Repeating the import preserves recording time.
+
+Invalid paths and unsupported formats appear in `refused`. A duplicate ID
+in the accepted set returns 409 before writes. Unverifiable active files
+block writes with 500. Each replacement is synced separately, so a later
+I/O failure can leave earlier writes in place. The 1 MiB request limit
+applies to the whole JSON body. Split larger exports before importing.
+
+Run `python3 -B transfer_test.py ../target/debug/botd-mem "$work/memd"`
+to check both directions, including exact Markdown, refusals, conflicts,
+stable IDs, repeated imports, damaged destinations and symlinks.
 
 ## Damaged Markdown
 
