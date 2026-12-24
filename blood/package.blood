@@ -1,0 +1,6 @@
+Package {
+  name: "memd"
+  toolchain: "0.0.22"
+  entry: "memd.main"
+  ffi: .Some { value: Ffi { symbols: [] } }
+}

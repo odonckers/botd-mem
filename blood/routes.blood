@@ -1,0 +1,210 @@
+namespace memd
+
+struct Parameter { key: str, value: str }
+struct Request { method: str, path: str, query: Vec<Parameter>, agent: str, token: str, body: str }
+
+fn parameters(target: str) -> Vec<Parameter> {
+  let parts = Vec.new<Parameter>()
+  let mark = target.find("?") ?? target.len()
+  if mark == target.len() { return parts }
+  for pair in target[mark+1..target.len()].clone().split("&") {
+    if pair.is_empty() { continue }
+    let sep = pair.find("=") ?? pair.len()
+    let key = ""
+    let value = ""
+    std.enc.push_percent_decode_form_lossy(mut key, pair[0..sep])
+    if sep < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[sep+1..pair.len()]) }
+    parts.push(Parameter { key, value })
+  }
+  parts
+}
+
+fn Request.own_mind(r: Request) -> bool {
+  let seen = false
+  for param in r.query {
+    if param.key == "mind" {
+      if seen || param.value != r.agent { return false }
+      seen = true
+    }
+  }
+  true
+}
+
+fn Request.public(r: Request) -> bool {
+  r.method == "GET" && r.path == "/v1/capabilities"
+}
+
+struct Reply { status: u64, body: str }
+
+fn error(status: u64, code: str, message: str) -> Reply {
+  let text = std.json.encode(message)
+  Reply { status, body: "{\"error\":{\"code\":\"$code\",\"message\":$text}}" }
+}
+
+fn bad(message: str) -> Reply { error(400, "bad_request", message) }
+fn denied() -> Reply { error(403, "forbidden", "Memory access denied.") }
+fn unsupported() -> Reply { error(501, "unsupported", "This operation is unavailable.") }
+
+fn operation(r: Request) -> str {
+  if r.method == "POST" && r.path == "/v1/prime" { return "prime_with_person" }
+  if r.method == "POST" && r.path == "/v1/memories" { return "remember" }
+  if r.method == "GET" && r.path == "/v1/memories" { return "list" }
+  if r.method == "GET" && r.path == "/v1/export" { return "export" }
+  if r.method == "POST" && r.path == "/v1/import" { return "import" }
+  if r.path.starts_with("/v1/memories/") {
+    let parts = r.path.split("/")
+    if parts.len() == 5 && parts[4] == "pin" && (r.method == "PUT" || r.method == "DELETE") { return "pin" }
+    if parts.len() != 4 { return "" }
+    if r.method == "GET" { return "read" }
+    if r.method == "PATCH" { return "edit" }
+    if r.method == "DELETE" { return "forget" }
+  }
+  ""
+}
+
+fn characters(text: str) -> u64 {
+  let count: u64 = 0
+  for _ in text.chars() { count = count + 1 }
+  count
+}
+
+fn valid_content(text: str) -> bool {
+  let count = characters(text)
+  count >= 1 && count <= 20000
+}
+
+fn valid_uuid(value: std.json.Cursor) -> bool {
+  let id = value.as_str() ?? ""
+  (try std.Uuid.parse(id)).is_ok()
+}
+
+fn valid_subjects(value: std.json.Cursor) -> bool fails { std.json.Bad } {
+  if value.kind()? != .Array { return false }
+  let items = value
+  let count: u64 = 0
+  loop {
+    let .Some(item) = items.next_elem()? else { break }
+    count = count + 1
+    if count > 50 || !valid_uuid(item) { return false }
+  }
+  true
+}
+
+fn valid_kind(kind: str) -> bool {
+  kind == "fact" || kind == "episode" || kind == "intent" || kind == "trait"
+}
+
+fn valid_payload(value: std.json.Cursor) -> bool fails { std.json.Bad } {
+  if value.kind()? == .Null { return false }
+  if value.kind()? == .Number {
+    // Fractional and exponential JSON numbers are decoded as floats by Rust.
+    let raw = std.text.from_utf8_slice(value.raw()?) ?? ""
+    return raw.contains(".") || raw.contains("e") || raw.contains("E") || (try value.as_i64()).is_ok()
+  }
+  let cursor = value
+  if value.kind()? == .Object {
+    loop {
+      let .Some(field) = cursor.next_field()? else { break }
+      if !valid_payload(field.value)? { return false }
+    }
+  }
+  if value.kind()? == .Array {
+    loop {
+      let .Some(item) = cursor.next_elem()? else { break }
+      if !valid_payload(item)? { return false }
+    }
+  }
+  true
+}
+
+fn route(r: Request, call: str, dir: str) -> Reply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random }
+    fails { Invalid, std.json.Bad, std.os.Errno, std.sys.IoError, std.Malformed } {
+  let bytes = std.bytes.of_str(r.body)
+  if r.method == "POST" || r.method == "PATCH" {
+    let _ = std.json.decode_value_bytes(bytes, 64)?
+  }
+  let obj = std.json.Cursor.new(bytes)
+  if call == "remember" {
+    let kind = obj.field("kind")?.as_str() ?? ""
+    if !valid_kind(kind) { return bad("`kind` must be episode, fact, intent or trait.") }
+    let content = obj.field("content")?.as_str() ?? ""
+    if !valid_content(content) { return bad("`content` must be a string of 1 to 20000 characters.") }
+    if obj.opt_field("payload")? is .Some(payload) {
+      if payload.kind()? != .Object || !valid_payload(payload)? {
+        return bad("`payload` must be an object with no null in it and no integer outside the signed 64-bit range.")
+      }
+      return unsupported()
+    }
+    if !fields(obj, ["kind", "content"])? { return bad("Expected kind and content.") }
+    if kind != "fact" { return unsupported() }
+    let id = std.Uuid.v7()?.text()
+    save(dir, id, timestamp(std.time.wall_ns()), content)?
+    return Reply { status: 201, body: "{\"id\":\"$id\"}" }
+  }
+  if call == "list" { return list_facts(dir, r)? }
+  if call == "prime_with_person" {
+    if obj.opt_field("channel_id")? is .Some(channel) {
+      if !valid_uuid(channel) { return bad("`channel_id` must be a UUID.") }
+    }
+    let event = obj.field("event")?
+    let text = try { event.opt_str("text")? ?? "" } catch {
+      std.json.Bad { .. } => return bad("`event.text` must be a string of 1 to 20000 characters."),
+    }
+    if !valid_content(text) { return bad("`event.text` must be a string of 1 to 20000 characters.") }
+    if event.opt_field("kind")? is .Some(value) {
+      let kind = value.as_str() ?? ""
+      if kind != "message" && kind != "routine" && kind != "event" {
+        return bad("`event.kind` must be message, routine or event.")
+      }
+    }
+    if event.opt_field("subject_ids")? is .Some(subjects) {
+      if !valid_subjects(subjects)? { return bad("`subject_ids` must be a list of up to 50 UUIDs.") }
+    }
+    let cached = try { obj.opt_str("standing_hash")? ?? "" } catch {
+      std.json.Bad { .. } => return bad("`standing_hash` must be a string of at most 100 characters."),
+    }
+    if characters(cached) > 100 { return bad("`standing_hash` must be a string of at most 100 characters.") }
+    let limit: u64 = 1500
+    if obj.opt_field("budget")? is .Some(budget) {
+      if budget.kind()? != .Object { return bad("Invalid budget.") }
+      let keys: Vec<str> = ["standing", "cued", "recent"]
+      for key in keys {
+        if budget.opt_field(key)? is .Some(entry) {
+          let amount = entry.as_u64() ?? 20001
+          if amount > 20000 { return bad("Each layer of `budget` must be a whole number from 0 to 20000.") }
+          if key == "cued" { limit = amount }
+        }
+      }
+    }
+    let index = rebuild(dir, r.agent)?
+    return Reply { status: 200, body: prime(index, text, limit, cached, std.Uuid.v7()?.text()) }
+  }
+  let raw = r.path[13..r.path.len()].clone()
+  let parsed = try std.Uuid.parse(raw)
+  let .Some(uid) = parsed.ok() else { return bad("A memory id must be a UUID.") }
+  let id = uid.text()
+  let path = "$dir/$id.md"
+  if !std.os.exists(path)? { return error(404, "not_found", "No memory has that id in this mind.") }
+  let record = load(dir, r.agent, id)?
+  if call == "forget" {
+    let archive = "$dir/forgotten"
+    directory(archive)?
+    if std.os.exists("$archive/$id.md")? { return error(409, "conflict", "The archive already holds this id.") }
+    std.os.rename(path, "$archive/$id.md")?
+    std.os.sync_dir(archive)?
+    std.os.sync_dir(dir)?
+    return Reply { status: 204, body: "" }
+  }
+  if call == "edit" {
+    if obj.opt_field("kind")? is .Some(value) {
+      if !valid_kind(value.as_str() ?? "") { return bad("`kind` must be episode, fact, intent or trait.") }
+    }
+    if !fields(obj, ["content"])? { return unsupported() }
+    let content = obj.field("content")?.as_str()?
+    if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
+    save(dir, id, record.recorded_at, content)?
+    record = load(dir, r.agent, id)?
+  }
+  Reply { status: 200, body: std.json.encode(record) }
+}

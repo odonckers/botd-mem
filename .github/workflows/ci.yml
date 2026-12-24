@@ -49,3 +49,26 @@ jobs:
           target/debug/botd-mem serve &
           for _ in $(seq 50); do [ -S "$socket" ] && break; sleep 0.1; done
           "$RUNNER_TEMP/botd/bin/botd" memory check "$socket"
+
+  blood:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned Blood compiler
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=blood-0.0.22-linux-x86_64.tar.gz
+          curl --fail --location --retry 3 -o "$archive" \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive"
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $archive" | sha256sum --check
+          mkdir blood-sdk
+          tar -xzf "$archive" -C blood-sdk
+          echo "$RUNNER_TEMP/blood-sdk" >> "$GITHUB_PATH"
+      - run: rustup toolchain install && cargo build --locked
+      - name: Check the service and both Unix socket implementations
+        working-directory: blood
+        run: |
+          blood check
+          blood test --engine vm
+          bash verify.sh ../target/debug/botd-mem

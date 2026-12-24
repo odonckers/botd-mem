@@ -1,0 +1,50 @@
+namespace memd
+
+@derive(std.Json)
+struct Page { memories: Vec<Fact>, next: Option<str> }
+
+fn list_facts(dir: str, r: Request) -> Reply needs { std.os.Libc, std.sys.Fs }
+    fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
+  let query: Option<str> = .None
+  let limit: u64 = 50
+  let cursor = "0"
+  let pinned = false
+  let kinds = Set.new<str>()
+  for param in r.query {
+    let value = param.value.clone()
+    match param.key {
+      "kind" => {
+        if !valid_kind(value) { return bad("`kind` must be episode, fact, intent or trait.") }
+        let _ = kinds.insert(move value)
+      },
+      "pinned" => {
+        if value != "true" && value != "false" { return bad("`pinned` must be true or false.") }
+        pinned = value == "true"
+      },
+      "q" => { query = .Some(value) },
+      "limit" => {
+        limit = std.num.parse_u64(value) ?? 0
+        if limit < 1 || limit > 500 { return bad("`limit` must be from 1 to 500.") }
+      },
+      "cursor" => { cursor = value },
+      _ => {},
+    }
+  }
+  let offset = try { std.num.parse_u64(cursor)? } catch {
+    std.Malformed { .. } | std.Overflow { .. } => return bad("`cursor` is not one this server gave."),
+  }
+  // This store has only unpinned facts. Apply filters before pagination.
+  let matches = Vec.new<Fact>()
+  if !pinned && (kinds.is_empty() || kinds.contains("fact")) {
+    let index = rebuild(dir, r.agent)?
+    match query {
+      .None => { matches = index.records },
+      .Some(text) => { if !text.is_empty() { matches = index.search(text) } },
+    }
+  }
+  let start = std.num.min(offset, matches.len())
+  let end = std.num.min(start + limit, matches.len())
+  let next: Option<str> = if end < matches.len() { .Some("$end") } else { .None }
+  let page = Page { memories: matches.slice(start, end), next }
+  Reply { status: 200, body: std.json.encode(page) }
+}

@@ -1,0 +1,114 @@
+namespace memd
+
+@derive(std.Json)
+struct Fact {
+  id: str, mind: str, content: str, recorded_at: str, updated_at: str,
+  kind: str = "fact", pinned: bool = false, channel_id: Option<str> = .None,
+  subject_ids: Vec<str> = [], valid_to: Option<str> = .None,
+  source_type: str = "inferred", written_by: str = "agent", payload: Map<str, str> = Map.new(),
+}
+
+fn markdown(id: str, recorded: str, content: str) -> str {
+  let header = "+++\nid = \"$id\"\nkind = \"fact\"\nrecorded_at = $recorded\n"
+  header.push("written_by = \"agent\"\nsource_type = \"inferred\"\npinned = false\nsubject_ids = []\n+++\n")
+  "$header$content\n"
+}
+
+// Accept only the exact subset we can edit losslessly.
+fn parse_fact(file: str, id: str, agent: str, updated: str) -> Fact fails { Invalid, std.Malformed } {
+  if std.Uuid.parse(id)?.text() != id { fail Invalid {} }
+  let lines = file.lines()
+  if lines.len() < 9 || !lines[3].starts_with("recorded_at = ") { fail Invalid {} }
+  let stamp = lines[3][14..lines[3].len()].clone()
+  let _ = std.time.parse_rfc3339(stamp)?
+  let prefix = markdown(id, stamp, "")
+  let start = prefix.len() - 1
+  if !file.starts_with(prefix[0..start]) || !file.ends_with("\n") || file.len() <= start { fail Invalid {} }
+  Fact { id: id.clone(), mind: agent.clone(), recorded_at: stamp, updated_at: updated.clone(),
+         content: file[start..file.len()-1].clone() }
+}
+
+fn timestamp(ns: i64) -> str {
+  std.time.format_rfc3339(std.time.Timestamp { ns: ns / 1000000 * 1000000 })
+}
+
+fn directory(path: str) needs { std.os.Libc } fails { std.os.Errno, Invalid } {
+  if !std.os.exists(path)? { std.os.mkdir(path, 0o700)? }
+  let st = std.os.lstat(path)?
+  let .Some(uid) = std.os.current_euid() else { fail Invalid {} }
+  if std.sys.stat_uid(st) != uid || std.sys.stat_mode(st) != 0o40700 { fail Invalid {} }
+}
+
+fn load(dir: str, agent: str, id: str) -> Fact needs { std.os.Libc, std.sys.Fs }
+    fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
+  let path = "$dir/$id.md"
+  let st = std.os.lstat(path)?
+  if std.sys.stat_nlink(st) != 1 || std.sys.stat_mode(st) != 0o100600 { fail Invalid {} }
+  let modified = std.sys.stat_mtime(st)
+  let updated = timestamp(modified.sec * 1000000000 + modified.nsec)
+  let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+  parse_fact(bytes.to_str()?, id, agent, updated)?
+}
+
+fn save(dir: str, id: str, recorded: str, content: str) needs { std.os.Libc } fails { std.os.Errno } {
+  let body = markdown(id, recorded, content)
+  std.os.replace_file_bytes_with_mode(std.bytes.of_str("$dir/$id.md"), std.bytes.of_str(body), .Synced, 0o600)?
+}
+
+fn words(text: str) -> Set<str> {
+  let result = Set.new<str>()
+  let start: u64 = 0
+  let pos: u64 = 0
+  let lower = std.text.lower(text)
+  for ch in lower.chars() {
+    if !std.text.is_alphanumeric(ch) {
+      if pos - start >= 3 { let _ = result.insert(lower[start..pos].clone()) }
+      start = pos + std.text.decode_char(lower, pos).len
+    }
+    pos = pos + std.text.decode_char(lower, pos).len
+  }
+  if pos - start >= 3 { let _ = result.insert(lower[start..pos].clone()) }
+  result
+}
+
+struct Index { records: Vec<Fact>, postings: Map<str, Vec<u64>> }
+
+// Rebuild on each query so an edit or a restore cannot leave stale hits.
+fn rebuild(dir: str, agent: str) -> Index needs { std.os.Libc, std.sys.Fs }
+    fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
+  let records = Vec.new<Fact>()
+  for entry in std.sys.Fs.list(dir)? {
+    if entry.name.ends_with(".md") {
+      let id = entry.name[0..entry.name.len()-3].clone()
+      records.push(load(dir, agent, id)?)
+    }
+  }
+  records.sort_by(|a, b| {
+    if a.recorded_at == b.recorded_at { std.text.cmp(b.id, a.id) }
+    else { std.text.cmp(b.recorded_at, a.recorded_at) }
+  })
+  let postings = Map.new<str, Vec<u64>>()
+  for i in 0..records.len() {
+    let terms = words(records[i].content)
+    for term in terms.items_view() {
+      let hits = postings.lookup(term) ?? Vec.new<u64>()
+      hits.push(i)
+      postings.insert(term.clone(), move hits)
+    }
+  }
+  Index { records, postings }
+}
+
+fn Index.search(index: Index, query: str) -> Vec<Fact> {
+  let terms = words(query)
+  let found = Set.new<u64>()
+  for term in terms.items_view() {
+    let hits = index.postings.lookup(term) ?? Vec.new<u64>()
+    for i in hits { let _ = found.insert(i) }
+  }
+  let results = Vec.new<Fact>()
+  for i in 0..index.records.len() {
+    if query.is_empty() || found.contains(i) { results.push(index.records[i].clone()) }
+  }
+  results
+}

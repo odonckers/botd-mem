@@ -1,0 +1,101 @@
+# Disposable Blood memory service
+
+This preview serves a scoped subset of [memory 0.1 and Priming 0.6-draft](https://github.com/odonckers/botd/blob/c23ababb479aecbd4fc5ec76bec06b9ac4e40392/docs/specs/memory.md)
+on Linux. Only use synthetic data, temporary grants and fresh private homes.
+Keep the existing Rust service and production paths unchanged.
+
+## Reproduce
+
+From this directory with Blood 0.0.22, Clang, Python 3.11+ and Rust 1.99.1:
+
+```sh
+(cd .. && cargo test --locked && cargo build --locked)
+blood check
+blood test --engine vm
+bash verify.sh ../target/debug/botd-mem
+```
+
+The script verifies the pinned exchanges.json digest, builds memd and creates
+a temporary botd-mem symlink. It runs the same 24 exchanges against separate
+Rust and Blood sockets. The first request compares discovery explicitly. Blood
+identifies itself as memd and omits pin, export and import. Authorized calls to those routes return 501. A missing grant returns 403 first.
+The remaining 23 responses must match the reference after binding UUIDs and
+timestamps by record and field, checking decision IDs and recomputing refs,
+token counts and context hashes. The replay uses a separate pair of private
+homes for each run. Keep Python assertions enabled.
+
+The script also runs protocol_test.py against both servers for input validation,
+scoped grants and pagination across 51 records. framing_test.py sends raw bytes
+to Blood. A bare LF after Memory-Agent yields 400 before authorization in
+Blood. The pinned Rust listener rejects this case with 403.
+
+To repeat through the standalone SDK, build a pinned client outside this tree:
+
+```sh
+work=$(mktemp -d)
+rev=15eea5d7e0e118b1c6e65a66495ed8d8cc629109
+git clone https://github.com/odonckers/memlib.git "$work/sdk"
+git -C "$work/sdk" checkout --detach "$rev"
+(cd "$work/sdk" && blood build example.main -o "$work/client")
+MEMLIB_CLIENT="$work/client" bash verify.sh ../target/debug/botd-mem
+```
+
+## Interface
+
+Build with `blood build -o "$work/memd"`. Run `"$work/memd" serve` with
+HOME, MEMD_TEST_HOME and XDG_RUNTIME_DIR set to the same absolute, newly
+created 0700 directory. BOTD_MEM_ACCESS_FILE must point at an absolute,
+single-link 0600 scoped policy. See replay.py for disposable setup. The service
+checks the kernel peer UID before reading, authenticates before collecting the body and rechecks each grant after
+receiving its body. Replacing the policy can revoke access during a request.
+Only discovery is anonymous. Use a new connection for each request.
+Header lines require CRLF. Bare CR, LF and other disallowed controls fail
+with 400 before authorization. Only spaces and horizontal tabs are stripped.
+
+The socket is `$XDG_RUNTIME_DIR/botd-mem/memory.sock`. The data root is
+`$HOME/.local/share/botd-mem/minds`. The executable alias in verify.sh
+supports serve only. Keep Rust installed for its other commands.
+
+- POST /v1/memories creates an inferred, agent-written fact with a UUIDv7.
+  GET and PATCH /v1/memories/{id} read and replace its content. DELETE moves
+  it to forgotten/. The writer syncs the staged file and parent directory.
+  Invalid kinds and out-of-range payload integers return 400. Valid non-fact
+  kinds and payload objects return 501. Only canonical fact front matter
+  is editable. Other formats fail closed.
+- GET /v1/memories accepts q, repeated kind, pinned, limit (1–500, default 50)
+  and cursor. Use the returned next string as the next cursor. The index rebuilds from
+  active Markdown on each query. Matching uses lowercase alphanumeric words
+  of at least three UTF-8 bytes, any term, newest first. A single mind
+  parameter may name only the authenticated agent.
+- POST /v1/prime requires 1 to 20,000 characters of event text. Optional
+  kind must be message, routine or event. The server validates channel and
+  subject UUIDs, layer budgets and standing_hash (up to 100 characters).
+  Channel and subject metadata do not rank these facts. Only the cued layer
+  can contain facts. The service uses the legacy
+  botmemd.one-reader.v1 identifier. No person data, standing traits, episodes,
+  intents, citation log or cross-turn weighting are implemented.
+- This is a blocking one-request server with a 16 KiB header and 1 MiB
+  request body limit. Use a controlled local account. There are no deadlines
+  or concurrent sessions. Keep the filesystem private and stable during use.
+
+## Qualification and rollback
+
+1. Keep trusted Rust credential handling until policy races, malformed traffic,
+   deadlines, denial of service and the unaudited Blood crypto are reviewed.
+2. Keep Rust for general stores until arbitrary TOML, metadata, linked paths,
+   duplicate IDs, ranking, all memory kinds and Priming logs pass
+   differential checks. Never start this preview on a production store.
+3. Backup and restore still require Rust. recovery.py interrupts a real write
+   with a file size limit, checks restart through the alias, runs the Rust
+   backup and restore commands, then compares IDs, Markdown bytes, recall and
+   Priming hashes. Native backup, restore and migration remain unqualified.
+4. Keep botd on its current client pending an independent integration run
+   with the pinned SDK, scoped credentials, restart and rollback. This harness
+   uses no botd process.
+
+Stop the preview first. To reattach Rust in the original disposable environment
+with the same HOME, XDG_RUNTIME_DIR and BOTD_MEM_ACCESS_FILE, run
+`../target/debug/botd-mem serve`. For an offline copy use
+`../target/debug/botd-mem backup "$work/backup"` while stopped, then
+`HOME="$(mktemp -d)" ../target/debug/botd-mem restore "$work/backup"`.
+Never remove the policy to recover access.
