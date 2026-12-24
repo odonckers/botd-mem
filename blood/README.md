@@ -92,9 +92,13 @@ supports serve only. Keep Rust installed for its other commands.
   can contain facts. The service uses the legacy
   botmemd.one-reader.v1 identifier. No person data, standing traits, episodes,
   intents, citation log or cross-turn weighting are implemented.
-- This is a blocking one-request server with a 16 KiB header and 1 MiB
-  request body limit. Use a controlled local account. There are no deadlines
-  or concurrent sessions. Keep the filesystem private and stable during use.
+- The server handles one connection at a time. It allows 16 KiB of headers
+  and 1 MiB of request body. One three-second deadline covers receiving both.
+  A separate three-second deadline covers sending the response. A timeout
+  closes the connection. If a reply is incomplete, check the store before
+  retrying a write. The server may already have committed it. These deadlines
+  do not bound store work or prevent a queue of stalled connections.
+  Keep the filesystem private and stable during use.
 
 ## Search and cued Priming
 
