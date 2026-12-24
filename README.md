@@ -4,7 +4,7 @@ memd stores editable Markdown memories for [botd](https://github.com/odonckers/b
 It selects context for a bot's next turn and delivers [Priming](https://botd.sh/specs/priming)
 over an owner-only Unix socket.
 
-Use [`botd-mem`](#try-it-from-source) for an existing installation.
+[Install botd with `botd-mem`](https://botd.sh/install) or [build the Rust server from source](#try-it-from-source).
 On Linux you can also [try the Blood preview](#blood-preview) from source.
 
 ## Current Rust server
