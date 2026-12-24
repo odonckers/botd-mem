@@ -1,0 +1,36 @@
+namespace memd
+
+// A restore can put the same front-matter UUID under different filenames.
+// Never infer uniqueness from the path or from an index that skips rows.
+fn declared_id(path: str, agent: str) -> str needs { std.os.Libc, std.sys.Fs }
+    fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
+  let st = std.os.lstat(path)?
+  if std.sys.stat_nlink(st) != 1 || std.sys.stat_mode(st) != 0o100600 { fail Invalid {} }
+  let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+  let file = bytes.to_str()?
+  let lines = file.lines()
+  if lines.len() < 2 { fail Invalid {} }
+  let fields = lines[1].split("\"")
+  if fields.len() != 3 { fail Invalid {} }
+  // Validate the complete supported format with its declared ID, not its basename.
+  let row = parse_fact(file, fields[1], agent, "")?
+  row.fact.id
+}
+
+fn duplicate_id(dir: str, agent: str, id: str) -> bool needs { std.os.Libc, std.sys.Fs }
+    fails { std.os.Errno, Invalid, std.sys.IoError } {
+  let seen = false
+  let unknown = false
+  for entry in std.sys.Fs.list(dir)? {
+    if entry.name.starts_with(".") || !std.text.lower(entry.name).ends_with(".md") { continue }
+    let row: Option<str> = try declared_id("$dir/${entry.name}", agent)
+    // A known conflict takes precedence regardless of directory iteration order.
+    let .Some(declared) = row else { unknown = true; continue }
+    if declared == id {
+      if seen { return true }
+      seen = true
+    }
+  }
+  if unknown { fail Invalid {} }
+  false
+}
