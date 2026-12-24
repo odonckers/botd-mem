@@ -44,7 +44,12 @@ with ExitStack() as stack:
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(3)
         conn.connect(str(sock))
-        body = b'{"kind":"fact","content":"denied"}'
+        # A small write can finish before the server authenticates the headers.
+        # Exceed the Linux Unix socket send buffer plus the first 4 KiB read
+        # so sendall must wait for the authenticated body loop to drain bytes.
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        capacity = conn.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF)
+        body = b" " * (capacity + 8192) + b'{"kind":"fact","content":"denied"}'
         head = (f"POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
                 f"Memory-Agent: {agent}\r\nAuthorization: Bearer {token}\r\n"
                 f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n")

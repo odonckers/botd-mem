@@ -33,7 +33,7 @@ To repeat through the standalone SDK, build a pinned client outside this tree:
 
 ```sh
 work=$(mktemp -d)
-rev=697f5eb5216e0a3fdab722b56a1dbc39e275797a
+rev=15eea5d7e0e118b1c6e65a66495ed8d8cc629109
 git clone https://github.com/odonckers/memlib.git "$work/sdk"
 git -C "$work/sdk" checkout --detach "$rev"
 (cd "$work/sdk" && blood build example.main -o "$work/client")
