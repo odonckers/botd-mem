@@ -92,6 +92,31 @@ supports serve only. Keep Rust installed for its other commands.
   request body limit. Use a controlled local account. There are no deadlines
   or concurrent sessions. Keep the filesystem private and stable during use.
 
+## Resolve a duplicate ID before editing or forgetting
+
+After authorization, PATCH and DELETE check the target mind's active Markdown
+files. The server checks the ID in each file's front matter, including files
+with a different basename or an uppercase extension. Hidden files, the
+`forgotten/` archive and other minds are outside this check.
+
+- DELETE returns `409 conflict` when two active facts declare the target ID.
+  This matches the [memory protocol](https://github.com/odonckers/botd/blob/c23ababb479aecbd4fc5ec76bec06b9ac4e40392/docs/specs/memory.md).
+- PATCH returns `501 unsupported` for an ambiguous edit. Rust edits its
+  indexed copy. The preview has no persistent choice between copies.
+- If an unreadable, unsafe or unsupported file prevents verification,
+  the preview refuses the mutation with `500 internal`. This can block
+  changes to an unrelated record in the same mind.
+
+These refusals leave the files in place. Stop writers, compare the copies
+and move the unwanted copies outside the mind. Keep the remaining canonical
+fact at `<id>.md` and retry. The scan adds work proportional to the files
+in the mind. It cannot prevent a concurrent filesystem change.
+
+From this directory, build both servers as above and run
+`python3 -B duplicate_test.py ../target/debug/botd-mem "$work/memd"`.
+The test restores a synthetic backup into separate private homes, checks
+both files byte for byte and reattaches Rust after a successful forget.
+
 ## Qualification and rollback
 
 1. Keep trusted Rust credential handling until policy races, malformed traffic,

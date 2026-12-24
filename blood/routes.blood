@@ -184,6 +184,12 @@ fn route(r: Request, call: str, dir: str) -> Reply
   let parsed = try std.Uuid.parse(raw)
   let .Some(uid) = parsed.ok() else { return bad("A memory id must be a UUID.") }
   let id = uid.text()
+  if (call == "forget" || call == "edit") && duplicate_id(dir, r.agent, id)? {
+    if call == "forget" {
+      return error(409, "conflict", "Resolve duplicate files for memory $id before forgetting it.")
+    }
+    return error(501, "unsupported", "Resolve duplicate files for memory $id before editing it.")
+  }
   let path = "$dir/$id.md"
   if !std.os.exists(path)? { return error(404, "not_found", "No memory has that id in this mind.") }
   let record = load(dir, r.agent, id)?

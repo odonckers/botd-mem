@@ -16,6 +16,7 @@ python3 -B order_test.py "$rust" "$work/memd"
 python3 -B protocol_test.py "$rust" "$work/memd"
 python3 -B framing_test.py "$work/memd"
 python3 -B access_test.py "$work/memd"
+python3 -B duplicate_test.py "$rust" "$work/memd"
 python3 -B recovery.py "$work/memd" "$work/botd-mem" "$rust"
 if [[ -n ${MEMLIB_CLIENT:-} ]]; then
   python3 replay.py "$work/exchanges.json" "$rust" --client "$MEMLIB_CLIENT"
