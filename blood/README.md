@@ -24,6 +24,18 @@ timestamps by record and field, checking decision IDs and recomputing refs,
 token counts and context hashes. The replay uses a separate pair of private
 homes for each run. Keep Python assertions enabled.
 
+To check ordering separately after building the Rust server, run
+
+```sh
+work=$(mktemp -d)
+blood build -o "$work/memd"
+python3 -B order_test.py ../target/debug/botd-mem "$work/memd"
+```
+
+The test checks the same Markdown facts on both sockets.
+Blood sorts at nanosecond precision and returns the stored timestamp text.
+Rust renders UTC milliseconds. The test checks each spelling exactly.
+
 The script also runs protocol_test.py against both servers for input validation,
 scoped grants and pagination across 51 records. framing_test.py sends raw bytes
 to Blood. A bare LF after Memory-Agent yields 400 before authorization in
@@ -65,8 +77,10 @@ supports serve only. Keep Rust installed for its other commands.
 - GET /v1/memories accepts q, repeated kind, pinned, limit (1–500, default 50)
   and cursor. Use the returned next string as the next cursor. The index rebuilds from
   active Markdown on each query. Matching uses lowercase alphanumeric words
-  of at least three UTF-8 bytes, any term, newest first. A single mind
-  parameter may name only the authenticated agent.
+  of at least three UTF-8 bytes, any term. Results sort by the instant in
+  `recorded_at`, newest first, then by descending UUID. Edits keep the
+  original recording time. A single mind parameter may name only the
+  authenticated agent.
 - POST /v1/prime requires 1 to 20,000 characters of event text. Optional
   kind must be message, routine or event. The server validates channel and
   subject UUIDs, layer budgets and standing_hash (up to 100 characters).
