@@ -1,0 +1,126 @@
+namespace memd
+
+// memlib 98afd67 src/priming.rs and src/stopwords.txt (MIT, see LICENSE).
+fn common(term: str) -> bool {
+  match term {
+    "about" | "above" | "after" | "again" | "against" | "all" | "also" => true,
+    "and" | "any" | "are" | "because" | "been" | "before" | "being" => true,
+    "below" | "between" | "both" | "but" | "can" | "cannot" | "could" => true,
+    "did" | "does" | "doing" | "down" | "during" | "each" | "few" => true,
+    "for" | "from" | "further" | "get" | "got" | "had" | "has" => true,
+    "have" | "having" | "her" | "here" | "hers" | "herself" | "him" => true,
+    "himself" | "his" | "how" | "into" | "its" | "itself" | "just" => true,
+    "let" | "like" | "made" | "make" | "may" | "might" | "more" => true,
+    "most" | "much" | "must" | "myself" | "nor" | "not" | "now" => true,
+    "off" | "once" | "one" | "only" | "other" | "ought" | "our" => true,
+    "ours" | "ourselves" | "out" | "over" | "own" | "please" | "said" => true,
+    "same" | "say" | "says" | "see" | "she" | "should" | "some" => true,
+    "such" | "than" | "thank" | "thanks" | "that" | "the" | "their" => true,
+    "theirs" | "them" | "themselves" | "then" | "there" | "these" | "they" => true,
+    "this" | "those" | "through" | "too" | "two" | "under" | "until" => true,
+    "very" | "want" | "was" | "way" | "well" | "were" | "what" => true,
+    "when" | "where" | "which" | "while" | "who" | "whom" | "why" => true,
+    "will" | "with" | "would" | "yes" | "yet" | "you" | "your" => true,
+    "yours" | "yourself" | "yourselves" => true,
+    _ => false,
+  }
+}
+
+// Document length includes every token, even terms excluded from queries.
+fn lexemes(text: str, limit: u64) -> Vec<str> {
+  let result = Vec.new<str>()
+  let start: u64 = 0
+  let pos: u64 = 0
+  let count: u64 = 0
+  for ch in text.chars() {
+    if count == limit { break }
+    let next = pos + std.text.decode_char(text, pos).len
+    if !std.text.is_alphanumeric(ch) {
+      if pos > start { result.push(std.text.lower(text[start..pos])) }
+      start = next
+    }
+    pos = next
+    count = count + 1
+  }
+  if pos > start { result.push(std.text.lower(text[start..pos])) }
+  result
+}
+
+@derive(Copy)
+struct Posting { row: u64, frequency: u64 }
+struct Index {
+  records: Vec<Fact>,
+  postings: Map<str, Vec<Posting>>,
+  lengths: Vec<u64>,
+  total: u64,
+}
+
+fn build_index(move records: Vec<Fact>) -> Index {
+  let postings = Map.new<str, Vec<Posting>>()
+  let lengths = Vec.new<u64>()
+  let total: u64 = 0
+  for i in 0..records.len() {
+    let text = records[i].content
+    let tokens = lexemes(text, text.len())
+    lengths.push(tokens.len())
+    total = total + tokens.len()
+    let counts = Map.new<str, u64>()
+    for term in tokens {
+      let n = counts.lookup(term) ?? 0
+      counts.insert(term.clone(), n + 1)
+    }
+    for term in counts.keys_view() {
+      postings.push_entry(term.clone(), Posting { row: i, frequency: counts.lookup(term) ?? 0 })
+    }
+  }
+  Index { records: move records, postings, lengths, total }
+}
+
+// SQLite FTS5 fts5Bm25GetData and fts5Bm25Function, one content column.
+// memlib src/index.rs negates SQLite's result so higher relevance wins.
+fn inverse_frequency(rows: u64, hits: u64) -> f64 {
+  let idf = (((rows - hits).to_f64() + 0.5) / (hits.to_f64() + 0.5)).ln()
+  if idf <= 0.0 { 0.000001 } else { idf }
+}
+
+fn contribution(idf: f64, frequency: f64, length: f64, average: f64) -> f64 {
+  let k = 1.2
+  let b = 0.75
+  idf * ((frequency * (k + 1.0)) / (frequency + k * (1.0 - b + b * length / average)))
+}
+
+@derive(Copy)
+struct Ranked { row: u64, score: f64 }
+
+fn Index.search(index: Index, query: str, limit: u64) -> Vec<Fact> {
+  let n = index.records.len()
+  if index.total == 0 { return [] }
+  let average = index.total.to_f64() / n.to_f64()
+  let scores = Vec.filled<f64>(n, 0.0)
+  let seen = Set.new<str>()
+  for term in lexemes(query, limit) {
+    if characters(term) < 3 || common(term) || seen.contains(term) { continue }
+    let _ = seen.insert(term.clone())
+    let hits = index.postings.lookup(term) ?? Vec.new<Posting>()
+    let idf = inverse_frequency(n, hits.len())
+    for hit in hits {
+      let length = index.lengths[hit.row].to_f64()
+      scores[hit.row] = scores[hit.row] + contribution(idf, hit.frequency.to_f64(), length, average)
+    }
+  }
+  let ranked = Vec.new<Ranked>()
+  for i in 0..n {
+    if scores[i] > 0.0 { ranked.push(Ranked { row: i, score: scores[i] }) }
+  }
+  // Row order already encodes descending recorded instant and UUID.
+  ranked.sort_by(|a, b| {
+    if a.score > b.score { .Less }
+    else if a.score < b.score { .Greater }
+    else if a.row < b.row { .Less }
+    else if a.row > b.row { .Greater }
+    else { .Equal }
+  })
+  let results = Vec.new<Fact>()
+  for hit in ranked { results.push(index.records[hit.row].clone()) }
+  results
+}

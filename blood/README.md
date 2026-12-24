@@ -30,11 +30,15 @@ To check ordering separately after building the Rust server, run
 work=$(mktemp -d)
 blood build -o "$work/memd"
 python3 -B order_test.py ../target/debug/botd-mem "$work/memd"
+python3 -B ranking_test.py ../target/debug/botd-mem "$work/memd"
 ```
 
-The test checks the same Markdown facts on both sockets.
+Both tests use identical Markdown facts on the two sockets.
 Blood sorts at nanosecond precision and returns the stored timestamp text.
-Rust renders UTC milliseconds. The test checks each spelling exactly.
+Rust renders UTC milliseconds. `order_test.py` checks each spelling exactly.
+`ranking_test.py` compares one-result pages, cued IDs, rendered text and
+context hashes. It covers an older "orchard gate" and a newer "orchard path"
+for the query "orchard gate", including a budget that fits only one fact.
 
 The script also runs protocol_test.py against both servers for input validation,
 scoped grants and pagination across 51 records. framing_test.py sends raw bytes
@@ -76,9 +80,9 @@ supports serve only. Keep Rust installed for its other commands.
   is editable. Other formats fail closed.
 - GET /v1/memories accepts q, repeated kind, pinned, limit (1–500, default 50)
   and cursor. Use the returned next string as the next cursor. The index rebuilds from
-  active Markdown on each query. Matching uses lowercase alphanumeric words
-  of at least three UTF-8 bytes, any term. Results sort by the instant in
-  `recorded_at`, newest first, then by descending UUID. Edits keep the
+  active Markdown on each query. With no `q`, results sort by the instant in
+  `recorded_at`, newest first, then by descending UUID. Search ranks matches
+  by BM25 before pagination and uses the same order for ties. Edits keep the
   original recording time. A single mind parameter may name only the
   authenticated agent.
 - POST /v1/prime requires 1 to 20,000 characters of event text. Optional
@@ -91,6 +95,32 @@ supports serve only. Keep Rust installed for its other commands.
 - This is a blocking one-request server with a 16 KiB header and 1 MiB
   request body limit. Use a controlled local account. There are no deadlines
   or concurrent sessions. Keep the filesystem private and stable during use.
+
+## Search and cued Priming
+
+For a single mind of unpinned facts, [ranking.blood](ranking.blood) follows
+[pinned memlib](https://github.com/odonckers/memlib/tree/98afd67c13789e12dc063c4d248c9a732b49e7fe/src).
+It uses `priming.rs` query rules and `stopwords.txt`. Listing uses the entire
+query. Priming uses the first 1,000 event characters, the Rust default.
+Any distinct lowercase alphanumeric term of three or more characters can
+match after stopword removal.
+
+Rust calls SQLite FTS5 `bm25(fts, 1.0)` in `index.rs`. Blood computes the
+positive relevance used by `store.rs` and `priming.rs` with the formula in
+`fts5Bm25GetData` and `fts5Bm25Function` from the SQLite source bundled
+with `libsqlite3-sys` 0.39.1.
+It counts repeated terms and all document tokens, including short words.
+The constants are `k1 = 1.2` and `b = 0.75`. Nonpositive inverse document
+frequency becomes `0.000001`.
+
+The differential cases cover ASCII words and one active mind. Blood uses
+its own Unicode classification and lowercase mapping. SQLite uses
+`unicode61 remove_diacritics 0`. Unicode edge cases and near-equal floating
+point scores remain unqualified. Blood computes statistics only over this
+mind. A Rust index containing other minds can give different scores.
+Custom search windows, citation weights and person or subject ranking
+remain outside the preview. No scores are stored in Markdown or sent
+over the socket.
 
 ## Resolve a duplicate ID before editing or forgetting
 
@@ -122,8 +152,8 @@ both files byte for byte and reattaches Rust after a successful forget.
 1. Keep trusted Rust credential handling until policy races, malformed traffic,
    deadlines, denial of service and the unaudited Blood crypto are reviewed.
 2. Keep Rust for general stores until arbitrary TOML, metadata, linked paths,
-   duplicate IDs, ranking, all memory kinds and Priming logs pass
-   differential checks. Never start this preview on a production store.
+   duplicate IDs, multi-mind ranking, all memory kinds and Priming logs
+   pass differential checks. Never start this preview on a production store.
 3. Backup and restore still require Rust. recovery.py interrupts a real write
    with a file size limit, checks restart through the alias, runs the Rust
    backup and restore commands, then compares IDs, Markdown bytes, recall and

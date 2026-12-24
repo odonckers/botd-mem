@@ -37,3 +37,19 @@ test "the index key preserves nanoseconds without rewriting the recorded timesta
   let invalid: Option<StoredFact> = try parse_fact(markdown(id, "bad", "orchard"), id, "scout", stamp)
   assert invalid.is_none()
 }
+
+test "FTS5 floors nonpositive IDF and counts token frequency and document length" {
+  assert inverse_frequency(2, 1) == 0.000001
+  assert inverse_frequency(3, 2) == 0.000001
+  let rare = inverse_frequency(5, 1)
+  assert rare > 1.09861228866 && rare < 1.09861228868
+  assert contribution(rare, 2.0, 3.0, 3.0) > contribution(rare, 1.0, 3.0, 3.0)
+  assert contribution(rare, 1.0, 4.0, 3.0) < contribution(rare, 1.0, 3.0, 3.0)
+}
+
+test "the query window counts characters and preserves short document tokens" {
+  let terms = lexemes("A café, orchard", 6)
+  assert terms.len() == 2
+  assert terms[0] == "a" && terms[1] == "café"
+  assert common("the") && !common("orchard")
+}
