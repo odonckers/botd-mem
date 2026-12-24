@@ -5,7 +5,8 @@ rust=${1:?provide the Rust botd-mem executable}
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 rev=c23ababb479aecbd4fc5ec76bec06b9ac4e40392
-curl -fsSL "https://raw.githubusercontent.com/odonckers/botd/$rev/docs/specs/fixtures/memory/v1/exchanges.json" \
+curl -fsSL --retry 2 --retry-max-time 30 --connect-timeout 5 --max-time 15 \
+  "https://raw.githubusercontent.com/odonckers/botd/$rev/docs/specs/fixtures/memory/v1/exchanges.json" \
   -o "$work/exchanges.json"
 blood build -o "$work/memd"
 ln -s memd "$work/botd-mem"
