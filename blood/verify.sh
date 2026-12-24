@@ -11,6 +11,7 @@ blood build -o "$work/memd"
 ln -s memd "$work/botd-mem"
 python3 replay.py "$work/exchanges.json" "$rust"
 python3 replay.py "$work/exchanges.json" "$work/memd" --preview
+python3 -B protocol_test.py "$rust" "$work/memd"
 python3 -B framing_test.py "$work/memd"
 python3 -B access_test.py "$work/memd"
 python3 -B recovery.py "$work/memd" "$work/botd-mem" "$rust"

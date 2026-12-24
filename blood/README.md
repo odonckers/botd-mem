@@ -54,13 +54,13 @@ supports serve only. Keep Rust installed for its other commands.
 - POST /v1/memories creates an inferred, agent-written fact with a UUIDv7.
   GET and PATCH /v1/memories/{id} read and replace its content. DELETE moves
   it to forgotten/. The writer syncs the staged file and parent directory.
-  Only this canonical front matter is editable. Other formats fail closed.
+  Invalid kinds and out-of-range payload integers return 400. Valid non-fact kinds and payload objects return 501. Only this canonical front matter is editable. Other formats fail closed.
 - GET /v1/memories supports a single optional q. The index rebuilds from
   active Markdown on each query. Matching uses lowercase alphanumeric words
   of at least three UTF-8 bytes, any term, newest first. More than 50 hits
   requires pagination and returns 501 in this preview.
-- POST /v1/prime supports event text, optional kind, layer budgets and
-  standing_hash. Only the cued layer can contain facts. It uses the legacy
+- POST /v1/prime supports event text, optional validated kind, channel and subject UUIDs, layer budgets and
+  standing_hash. Channel and subject metadata do not rank these unscoped facts. Only the cued layer can contain facts. It uses the legacy
   botmemd.one-reader.v1 identifier. No person data, standing traits, episodes,
   intents, citation log or cross-turn weighting are implemented.
 - This is a blocking one-request server with a 16 KiB header and 1 MiB

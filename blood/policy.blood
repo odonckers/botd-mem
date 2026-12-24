@@ -57,7 +57,7 @@ fn Policy.allows(p: Policy, agent: str, token: str, call: str, now: i64) -> bool
 @derive(Copy)
 struct Invalid {}
 
-fn fields(obj: std.json.Cursor, keys: Vec<str>, required: bool) -> bool fails { std.json.Bad } {
+fn fields(obj: std.json.Cursor, keys: Vec<str>) -> bool fails { std.json.Bad } {
   let cursor = obj
   let seen = Set.new<str>()
   loop {
@@ -65,7 +65,7 @@ fn fields(obj: std.json.Cursor, keys: Vec<str>, required: bool) -> bool fails { 
     let key = field.key_str()?
     if !keys.contains(key) || !seen.insert(move key) { return false }
   }
-  !required || seen.len() == keys.len()
+  seen.len() == keys.len()
 }
 
 fn policy(path: str) -> Policy needs { std.os.Libc, std.sys.Fs }
@@ -77,11 +77,11 @@ fn policy(path: str) -> Policy needs { std.os.Libc, std.sys.Fs }
   }
   let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
   let root = std.json.Cursor.new(bytes)
-  if !fields(root, ["version", "grants"], true)? { fail Invalid {} }
+  if !fields(root, ["version", "grants"])? { fail Invalid {} }
   let grants = root.field("grants")?
   loop {
     let .Some(g) = grants.next_elem()? else { break }
-    if !fields(g, ["agent", "token_sha256", "expires", "calls"], true)? { fail Invalid {} }
+    if !fields(g, ["agent", "token_sha256", "expires", "calls"])? { fail Invalid {} }
   }
   let p = std.json.decode<Policy>(bytes.to_str()?)?
   if !p.valid() { fail Invalid {} }

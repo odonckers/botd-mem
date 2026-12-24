@@ -24,14 +24,45 @@ fn operation(r: Request) -> str {
   ""
 }
 
-fn valid_content(text: str) -> bool {
+fn characters(text: str) -> u64 {
   let count: u64 = 0
   for _ in text.chars() { count = count + 1 }
+  count
+}
+
+fn valid_content(text: str) -> bool {
+  let count = characters(text)
   count >= 1 && count <= 20000
+}
+
+fn valid_uuid(value: std.json.Cursor) -> bool {
+  let id = value.as_str() ?? ""
+  (try std.Uuid.parse(id)).is_ok()
+}
+
+fn valid_subjects(value: std.json.Cursor) -> bool fails { std.json.Bad } {
+  if value.kind()? != .Array { return false }
+  let items = value
+  let count: u64 = 0
+  loop {
+    let .Some(item) = items.next_elem()? else { break }
+    count = count + 1
+    if count > 50 || !valid_uuid(item) { return false }
+  }
+  true
+}
+
+fn valid_kind(kind: str) -> bool {
+  kind == "fact" || kind == "episode" || kind == "intent" || kind == "trait"
 }
 
 fn valid_payload(value: std.json.Cursor) -> bool fails { std.json.Bad } {
   if value.kind()? == .Null { return false }
+  if value.kind()? == .Number {
+    // Fractional and exponential JSON numbers are decoded as floats by Rust.
+    let raw = std.text.from_utf8_slice(value.raw()?) ?? ""
+    return raw.contains(".") || raw.contains("e") || raw.contains("E") || (try value.as_i64()).is_ok()
+  }
   let cursor = value
   if value.kind()? == .Object {
     loop {
@@ -57,16 +88,18 @@ fn route(r: Request, call: str, dir: str) -> Reply
   }
   let obj = std.json.Cursor.new(bytes)
   if call == "remember" {
-    if obj.get_field("payload")? is .Some(payload) {
+    let kind = obj.field("kind")?.as_str() ?? ""
+    if !valid_kind(kind) { return bad("`kind` must be episode, fact, intent or trait.") }
+    let content = obj.field("content")?.as_str() ?? ""
+    if !valid_content(content) { return bad("`content` must be a string of 1 to 20000 characters.") }
+    if obj.opt_field("payload")? is .Some(payload) {
       if payload.kind()? != .Object || !valid_payload(payload)? {
         return bad("`payload` must be an object with no null in it and no integer outside the signed 64-bit range.")
       }
       return unsupported()
     }
-    if !fields(obj, ["kind", "content"], true)? { return bad("Expected kind and content.") }
-    if obj.field("kind")?.as_str()? != "fact" { return unsupported() }
-    let content = obj.field("content")?.as_str()?
-    if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
+    if !fields(obj, ["kind", "content"])? { return bad("Expected kind and content.") }
+    if kind != "fact" { return unsupported() }
     let id = std.Uuid.v7()?.text()
     save(dir, id, timestamp(std.time.wall_ns()), content)?
     return Reply { status: 201, body: "{\"id\":\"$id\"}" }
@@ -84,17 +117,31 @@ fn route(r: Request, call: str, dir: str) -> Reply
     return Reply { status: 200, body: "{\"memories\":$data,\"next\":null}" }
   }
   if call == "prime_with_person" {
-    if !fields(obj, ["event", "budget", "standing_hash"], false)? { return unsupported() }
+    if obj.opt_field("channel_id")? is .Some(channel) {
+      if !valid_uuid(channel) { return bad("`channel_id` must be a UUID.") }
+    }
     let event = obj.field("event")?
-    if !fields(event, ["text", "kind"], false)? { return unsupported() }
-    let text = event.field("text")?.as_str()?
-    let cached = obj.opt_str("standing_hash")? ?? ""
+    let text = try { event.opt_str("text")? ?? "" } catch { std.json.Bad { .. } => "" }
+    if !valid_content(text) { return bad("`event.text` must be a string of 1 to 20000 characters.") }
+    if event.opt_field("kind")? is .Some(value) {
+      let kind = value.as_str() ?? ""
+      if kind != "message" && kind != "routine" && kind != "event" {
+        return bad("`event.kind` must be message, routine or event.")
+      }
+    }
+    if event.opt_field("subject_ids")? is .Some(subjects) {
+      if !valid_subjects(subjects)? { return bad("`subject_ids` must be a list of up to 50 UUIDs.") }
+    }
+    let cached = try { obj.opt_str("standing_hash")? ?? "" } catch {
+      std.json.Bad { .. } => return bad("`standing_hash` must be a string of at most 100 characters."),
+    }
+    if characters(cached) > 100 { return bad("`standing_hash` must be a string of at most 100 characters.") }
     let limit: u64 = 1500
-    if obj.get_field("budget")? is .Some(budget) {
-      if !fields(budget, ["standing", "cued", "recent"], false)? { return bad("Invalid budget.") }
+    if obj.opt_field("budget")? is .Some(budget) {
+      if budget.kind()? != .Object { return bad("Invalid budget.") }
       let keys: Vec<str> = ["standing", "cued", "recent"]
       for key in keys {
-        if budget.get_field(key)? is .Some(entry) {
+        if budget.opt_field(key)? is .Some(entry) {
           let amount = entry.as_u64() ?? 20001
           if amount > 20000 { return bad("Each layer of `budget` must be a whole number from 0 to 20000.") }
           if key == "cued" { limit = amount }
@@ -121,7 +168,10 @@ fn route(r: Request, call: str, dir: str) -> Reply
     return Reply { status: 204, body: "" }
   }
   if call == "edit" {
-    if !fields(obj, ["content"], true)? { return unsupported() }
+    if obj.opt_field("kind")? is .Some(value) {
+      if !valid_kind(value.as_str() ?? "") { return bad("`kind` must be episode, fact, intent or trait.") }
+    }
+    if !fields(obj, ["content"])? { return unsupported() }
     let content = obj.field("content")?.as_str()?
     if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
     save(dir, id, record.recorded_at, content)?
