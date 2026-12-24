@@ -192,7 +192,11 @@ fn route(r: Request, call: str, dir: str) -> Reply
   }
   let path = "$dir/$id.md"
   if !std.os.exists(path)? { return error(404, "not_found", "No memory has that id in this mind.") }
-  let record = load(dir, r.agent, id)?
+  let .Some(found) = load(dir, r.agent, id)? else {
+    if call != "read" { fail Invalid {} }
+    return error(404, "not_found", "No memory has that id in this mind.")
+  }
+  let record = move found
   if call == "forget" {
     let archive = "$dir/forgotten"
     directory(archive)?
@@ -210,7 +214,8 @@ fn route(r: Request, call: str, dir: str) -> Reply
     let content = obj.field("content")?.as_str()?
     if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
     save(dir, id, record.fact.recorded_at, content)?
-    record = load(dir, r.agent, id)?
+    let .Some(saved) = load(dir, r.agent, id)? else { fail Invalid {} }
+    record = move saved
   }
   Reply { status: 200, body: std.json.encode(record.fact) }
 }

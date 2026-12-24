@@ -43,15 +43,19 @@ fn directory(path: str) needs { std.os.Libc } fails { std.os.Errno, Invalid } {
   if std.sys.stat_uid(st) != uid || std.sys.stat_mode(st) != 0o40700 { fail Invalid {} }
 }
 
-fn load(dir: str, agent: str, id: str) -> StoredFact needs { std.os.Libc, std.sys.Fs }
-    fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
+fn load(dir: str, agent: str, id: str) -> Option<StoredFact> needs { std.os.Libc, std.sys.Fs }
+    fails { std.os.Errno, Invalid, std.sys.IoError } {
   let path = "$dir/$id.md"
   let st = std.os.lstat(path)?
   if std.sys.stat_nlink(st) != 1 || std.sys.stat_mode(st) != 0o100600 { fail Invalid {} }
   let modified = std.sys.stat_mtime(st)
   let updated = timestamp(modified.sec * 1000000000 + modified.nsec)
   let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
-  parse_fact(bytes.to_str()?, id, agent, updated)?
+  // Reject unsafe paths and I/O failures above. Only decoding is local to a row.
+  let text: Option<str> = try bytes.to_str()
+  let .Some(file) = text else { return .None }
+  let row: Option<StoredFact> = try parse_fact(file, id, agent, updated)
+  row
 }
 
 fn save(dir: str, id: str, recorded: str, content: str) needs { std.os.Libc } fails { std.os.Errno } {
@@ -61,12 +65,12 @@ fn save(dir: str, id: str, recorded: str, content: str) needs { std.os.Libc } fa
 
 // Rebuild on each query so an edit or a restore cannot leave stale hits.
 fn rebuild(dir: str, agent: str) -> Index needs { std.os.Libc, std.sys.Fs }
-    fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
+    fails { std.os.Errno, Invalid, std.sys.IoError } {
   let stored = Vec.new<StoredFact>()
   for entry in std.sys.Fs.list(dir)? {
     if entry.name.ends_with(".md") {
       let id = entry.name[0..entry.name.len()-3].clone()
-      stored.push(load(dir, agent, id)?)
+      if load(dir, agent, id)? is .Some(row) { stored.push(move row) }
     }
   }
   // Match memlib Store::list. Fractions and offsets can spell one instant differently.

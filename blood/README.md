@@ -122,6 +122,18 @@ Custom search windows, citation weights and person or subject ranking
 remain outside the preview. No scores are stored in Markdown or sent
 over the socket.
 
+## Damaged Markdown
+
+List, search and Priming omit records that cannot decode as UTF-8 or parse
+as canonical facts. A direct GET for an omitted ID returns 404. This includes
+valid formats outside the supported subset, so a missing result cannot prove
+that a file is absent. A repaired canonical file returns on the next query.
+Unsafe file modes, links and I/O errors still fail the scan. PATCH and DELETE
+check the original files independently and refuse unverifiable mutations.
+
+Run `python3 -B damage_test.py "$work/memd" ../target/debug/botd-mem` to
+check live damage, repair, restart and Rust reattachment on malformed TOML.
+
 ## Resolve a duplicate ID before editing or forgetting
 
 After authorization, PATCH and DELETE check the target mind's active Markdown
