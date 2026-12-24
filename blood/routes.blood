@@ -1,0 +1,131 @@
+namespace memd
+
+struct Request { method: str, path: str, agent: str, token: str, body: str }
+struct Reply { status: u64, body: str }
+
+fn error(status: u64, code: str, message: str) -> Reply {
+  let text = std.json.encode(message)
+  Reply { status, body: "{\"error\":{\"code\":\"$code\",\"message\":$text}}" }
+}
+
+fn bad(message: str) -> Reply { error(400, "bad_request", message) }
+fn denied() -> Reply { error(403, "forbidden", "Memory access denied.") }
+fn unsupported() -> Reply { error(501, "unsupported", "This operation is unavailable.") }
+
+fn operation(r: Request) -> str {
+  if r.method == "POST" && r.path == "/v1/prime" { return "prime_with_person" }
+  if r.method == "POST" && r.path == "/v1/memories" { return "remember" }
+  if r.method == "GET" && (r.path == "/v1/memories" || r.path.starts_with("/v1/memories?")) { return "list" }
+  if r.path.starts_with("/v1/memories/") && !r.path.ends_with("/pin") {
+    if r.method == "GET" { return "read" }
+    if r.method == "PATCH" { return "edit" }
+    if r.method == "DELETE" { return "forget" }
+  }
+  ""
+}
+
+fn valid_content(text: str) -> bool {
+  let count: u64 = 0
+  for _ in text.chars() { count = count + 1 }
+  count >= 1 && count <= 20000
+}
+
+fn valid_payload(value: std.json.Cursor) -> bool fails { std.json.Bad } {
+  if value.kind()? == .Null { return false }
+  let cursor = value
+  if value.kind()? == .Object {
+    loop {
+      let .Some(field) = cursor.next_field()? else { break }
+      if !valid_payload(field.value)? { return false }
+    }
+  }
+  if value.kind()? == .Array {
+    loop {
+      let .Some(item) = cursor.next_elem()? else { break }
+      if !valid_payload(item)? { return false }
+    }
+  }
+  true
+}
+
+fn route(r: Request, call: str, dir: str) -> Reply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random }
+    fails { Invalid, std.json.Bad, std.os.Errno, std.sys.IoError, std.Malformed } {
+  let bytes = std.bytes.of_str(r.body)
+  if r.method == "POST" || r.method == "PATCH" {
+    let _ = std.json.decode_value_bytes(bytes, 64)?
+  }
+  let obj = std.json.Cursor.new(bytes)
+  if call == "remember" {
+    if obj.get_field("payload")? is .Some(payload) {
+      if payload.kind()? != .Object || !valid_payload(payload)? {
+        return bad("`payload` must be an object with no null in it and no integer outside the signed 64-bit range.")
+      }
+      return unsupported()
+    }
+    if !fields(obj, ["kind", "content"], true)? { return bad("Expected kind and content.") }
+    if obj.field("kind")?.as_str()? != "fact" { return unsupported() }
+    let content = obj.field("content")?.as_str()?
+    if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
+    let id = std.Uuid.v7()?.text()
+    save(dir, id, timestamp(std.time.wall_ns()), content)?
+    return Reply { status: 201, body: "{\"id\":\"$id\"}" }
+  }
+  if call == "list" {
+    let query = ""
+    if r.path.starts_with("/v1/memories?") {
+      if !r.path.starts_with("/v1/memories?q=") || r.path.contains("&") { return denied() }
+      std.enc.push_percent_decode_form(mut query, r.path[15..r.path.len()])?
+    }
+    let index = rebuild(dir, r.agent)?
+    let matches = index.search(query)
+    if matches.len() > 50 { return unsupported() }
+    let data = std.json.encode(matches)
+    return Reply { status: 200, body: "{\"memories\":$data,\"next\":null}" }
+  }
+  if call == "prime_with_person" {
+    if !fields(obj, ["event", "budget", "standing_hash"], false)? { return unsupported() }
+    let event = obj.field("event")?
+    if !fields(event, ["text", "kind"], false)? { return unsupported() }
+    let text = event.field("text")?.as_str()?
+    let cached = obj.opt_str("standing_hash")? ?? ""
+    let limit: u64 = 1500
+    if obj.get_field("budget")? is .Some(budget) {
+      if !fields(budget, ["standing", "cued", "recent"], false)? { return bad("Invalid budget.") }
+      let keys: Vec<str> = ["standing", "cued", "recent"]
+      for key in keys {
+        if budget.get_field(key)? is .Some(entry) {
+          let amount = entry.as_u64() ?? 20001
+          if amount > 20000 { return bad("Each layer of `budget` must be a whole number from 0 to 20000.") }
+          if key == "cued" { limit = amount }
+        }
+      }
+    }
+    let index = rebuild(dir, r.agent)?
+    return Reply { status: 200, body: prime(index, text, limit, cached, std.Uuid.v7()?.text()) }
+  }
+  let raw = r.path[13..r.path.len()].clone()
+  let parsed = try std.Uuid.parse(raw)
+  let .Some(uid) = parsed.ok() else { return bad("A memory id must be a UUID.") }
+  let id = uid.text()
+  let path = "$dir/$id.md"
+  if !std.os.exists(path)? { return error(404, "not_found", "No memory has that id in this mind.") }
+  let record = load(dir, r.agent, id)?
+  if call == "forget" {
+    let archive = "$dir/forgotten"
+    directory(archive)?
+    if std.os.exists("$archive/$id.md")? { return error(409, "conflict", "The archive already holds this id.") }
+    std.os.rename(path, "$archive/$id.md")?
+    std.os.sync_dir(archive)?
+    std.os.sync_dir(dir)?
+    return Reply { status: 204, body: "" }
+  }
+  if call == "edit" {
+    if !fields(obj, ["content"], true)? { return unsupported() }
+    let content = obj.field("content")?.as_str()?
+    if !valid_content(content) { return bad("Content must contain 1 to 20000 characters.") }
+    save(dir, id, record.recorded_at, content)?
+    record = load(dir, r.agent, id)?
+  }
+  Reply { status: 200, body: std.json.encode(record) }
+}

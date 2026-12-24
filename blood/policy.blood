@@ -1,0 +1,89 @@
+namespace memd
+
+@derive(std.Json)
+struct Grant { agent: str, token_sha256: str, expires: i64, calls: Vec<str> }
+
+@derive(std.Json)
+struct Policy { version: u64, grants: Vec<Grant> }
+
+fn valid_agent(name: str) -> bool {
+  if name.is_empty() || name.len() > 64 || name == "person" { return false }
+  for i in 0..name.len() {
+    let b = name.byte(i)
+    if !std.text.is_ascii_digit(b) && !std.text.is_ascii_lower(b) && b != 45 { return false }
+  }
+  true
+}
+
+fn hex64(s: str) -> bool {
+  if s.len() != 64 { return false }
+  for i in 0..64 {
+    let b = s.byte(i)
+    if !std.text.is_ascii_digit(b) && !(b >= 97 && b <= 102) { return false }
+  }
+  true
+}
+
+fn digest(text: str) -> str {
+  std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text)))
+}
+
+fn Policy.valid(p: Policy) -> bool {
+  if p.version != 1 { return false }
+  let names = Set.new<str>()
+  let hashes = Set.new<str>()
+  let known: Vec<str> = ["list", "read", "edit", "forget", "pin", "export", "import", "remember", "prime_with_person"]
+  for g in p.grants {
+    if !valid_agent(g.agent) || !hex64(g.token_sha256) || g.expires <= 0 { return false }
+    if !names.insert(g.agent.clone()) || !hashes.insert(g.token_sha256.clone()) { return false }
+    let calls = Set.new<str>()
+    for call in g.calls {
+      if !known.contains(call) || !calls.insert(call.clone()) { return false }
+    }
+  }
+  true
+}
+
+fn Policy.allows(p: Policy, agent: str, token: str, call: str, now: i64) -> bool {
+  if !p.valid() || !hex64(token) { return false }
+  for g in p.grants {
+    if g.agent == agent && now < g.expires && g.calls.contains(call) {
+      return std.crypto.ct_eq(std.bytes.of_str(g.token_sha256), std.bytes.of_str(digest(token)))
+    }
+  }
+  false
+}
+
+@derive(Copy)
+struct Invalid {}
+
+fn fields(obj: std.json.Cursor, keys: Vec<str>, required: bool) -> bool fails { std.json.Bad } {
+  let cursor = obj
+  let seen = Set.new<str>()
+  loop {
+    let .Some(field) = cursor.next_field()? else { break }
+    let key = field.key_str()?
+    if !keys.contains(key) || !seen.insert(move key) { return false }
+  }
+  !required || seen.len() == keys.len()
+}
+
+fn policy(path: str) -> Policy needs { std.os.Libc, std.sys.Fs }
+    fails { Invalid, std.os.Errno, std.sys.IoError, std.Malformed, std.json.Bad } {
+  let st = std.os.lstat(path)?
+  let .Some(uid) = std.os.current_euid() else { fail Invalid {} }
+  if std.sys.stat_uid(st) != uid || std.sys.stat_mode(st) != 0o100600 || std.sys.stat_nlink(st) != 1 {
+    fail Invalid {}
+  }
+  let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+  let root = std.json.Cursor.new(bytes)
+  if !fields(root, ["version", "grants"], true)? { fail Invalid {} }
+  let grants = root.field("grants")?
+  loop {
+    let .Some(g) = grants.next_elem()? else { break }
+    if !fields(g, ["agent", "token_sha256", "expires", "calls"], true)? { fail Invalid {} }
+  }
+  let p = std.json.decode<Policy>(bytes.to_str()?)?
+  if !p.valid() { fail Invalid {} }
+  p
+}
