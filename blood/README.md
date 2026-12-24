@@ -97,10 +97,27 @@ supports serve only. Keep Rust installed for its other commands.
   compete for cued space. A matching standing_hash suppresses standing text
   and items while keeping the full context hash. The service uses the legacy
   botmemd.one-reader.v1 identifier. No person data, standing traits, episodes,
-  intents, citation log or cross-turn weighting are implemented.
+  intents or cross-turn weighting are implemented.
 - This is a blocking one-request server with a 16 KiB header and 1 MiB
   request body limit. Use a controlled local account. There are no deadlines
   or concurrent sessions. Keep the filesystem private and stable during use.
+
+## Priming decision log
+
+A successful prime appends and syncs one JSON line in
+`$HOME/.local/state/botd-mem/primings.jsonl`. Each line records the decision
+ID, agent, UTC time, context hash and ordered layer, ID and ref for each
+selected memory. Cached standing items still count. The log contains no
+event text, memory content or bearer token. Treat its IDs as private.
+
+The file must be a single-link regular file owned by the service account
+with mode 0600. If the server cannot append and sync the decision, Priming
+fails. A failed response does not guarantee that no bytes were written.
+Retain the log with its store. There is no automatic rotation.
+
+Run `python3 -B citation_test.py ../target/debug/botd-mem "$work/memd"`
+to verify the reference service can resolve these citations after restart.
+Recording episodes and applying their weights still require that service.
 
 ## Search and cued Priming
 

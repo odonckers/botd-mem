@@ -117,7 +117,7 @@ fn valid_payload(value: std.json.Cursor) -> bool fails { std.json.Bad } {
   true
 }
 
-fn route(r: Request, call: str, dir: str) -> Reply
+fn route(r: Request, call: str, dir: str, state: str) -> Reply
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random }
     fails { Invalid, std.json.Bad, std.os.Errno, std.sys.IoError, std.Malformed } {
   let bytes = std.bytes.of_str(r.body)
@@ -182,7 +182,7 @@ fn route(r: Request, call: str, dir: str) -> Reply
       }
     }
     let index = rebuild(dir, r.agent)?
-    return Reply { status: 200, body: prime(index, text, standing, limit, cached, std.Uuid.v7()?.text()) }
+    return Reply { status: 200, body: prime(index, text, standing, limit, cached, state, r.agent)? }
   }
   let end = if call == "pin" { r.path.len() - 4 } else { r.path.len() }
   let raw = r.path[13..end].clone()

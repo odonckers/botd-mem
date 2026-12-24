@@ -1,0 +1,37 @@
+namespace memd
+
+@derive(std.Json)
+struct Logged { layer: str, id: str, ref: str }
+
+@derive(std.Json)
+struct Decision {
+  decision_id: str, agent: str, at: str, context_hash: str, items: Vec<Logged>,
+}
+
+fn log_items(layer: str, entries: Vec<Item>, mut items: Vec<Logged>) {
+  for item in entries {
+    items.push(Logged { layer: layer.clone(), id: item.id.clone(), ref: item.ref.clone() })
+  }
+}
+
+// Persist only the identifiers needed to resolve citations, even for cached standing.
+fn append_decision(state: str, decision: Decision) needs { std.os.Libc } fails { std.os.Errno, Invalid } {
+  directory(state)?
+  let folder = "$state/botd-mem"
+  directory(folder)?
+  let path = "$folder/primings.jsonl"
+  let flags = std.os.O_APPEND | std.os.O_WRONLY | std.os.O_CREAT | std.os.O_NONBLOCK |
+              std.os.O_CLOEXEC | std.os.o_nofollow()
+  let fd = std.os.open(path, flags, 0o600)?
+  defer std.os.close_quiet(move fd)
+  let st = fd.fstat()?
+  let .Some(uid) = std.os.current_euid() else { fail Invalid {} }
+  if std.sys.stat_uid(st) != uid || std.sys.stat_nlink(st) != 1 || std.sys.stat_mode(st) != 0o100600 {
+    fail Invalid {}
+  }
+  let line = std.json.encode(decision)
+  line.push("\n")
+  std.os.write_all(fd, std.bytes.of_str(line))?
+  std.os.sync(fd)?
+  std.os.sync_dir(folder)?
+}

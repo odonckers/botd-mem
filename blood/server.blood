@@ -1,6 +1,6 @@
 namespace memd
 
-struct Home { policy: str, minds: str }
+struct Home { policy: str, minds: str, state: str }
 
 @derive(Copy)
 struct Denied {}
@@ -92,7 +92,7 @@ fn dispatch(home: Home, r: Request) -> Reply
   try {
     let dir = "${home.minds}/${r.agent}"
     directory(dir)?
-    route(r, call, dir)?
+    route(r, call, dir, home.state)?
   } catch {
     std.json.Bad { .. } => bad("The body is not JSON."),
     std.Malformed { .. } => bad("Invalid data."),
@@ -152,7 +152,7 @@ fn run() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Ra
   let minds = root.clone()
   let parts: Vec<str> = [".local", "share", "botd-mem", "minds"]
   for part in parts { minds.push("/$part"); directory(minds)? }
-  let home = Home { minds, policy: access }
+  let home = Home { minds, policy: access, state: "$root/.local/state" }
   let listener = std.os.unix_listen_with_mode(socket, 16, 0o600)?
   defer std.os.close_quiet(move listener)
   while true {
