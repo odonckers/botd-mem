@@ -7,6 +7,7 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import tempfile
@@ -46,6 +47,33 @@ def start(stack, server, root, **options):
     raise TimeoutError(sock)
 
 
+def early_denial(sock):
+    # HTTPResponse tolerates broken headers and ignores bytes past Content-Length.
+    # These one-shot fixtures require one small, complete response through EOF.
+    with sock.makefile("rb") as stream:
+        wire = stream.read(16385)
+    head, separator, body = wire.partition(b"\r\n\r\n")
+    if len(wire) > 16384 or not separator or not body:
+        return None
+    status, *fields = head.split(b"\r\n")
+    if not re.fullmatch(rb"HTTP/1\.1 403 [\t -~]*", status):
+        return None
+    length = None
+    for field in fields:
+        if not re.fullmatch(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+:[\t -~]*", field):
+            return None
+        name, value = field.split(b":", 1)
+        if name.lower() == b"transfer-encoding":
+            return None
+        if name.lower() == b"content-length":
+            if length is not None:
+                return None
+            length = value.strip(b" \t")
+    if length != str(len(body)).encode():
+        return None
+    return body
+
+
 def exchange(client, sock, agent, token, method, path, body):
     if client:
         env = {"MEMLIB_TEST_TOKEN": token} if token else {}
@@ -63,7 +91,19 @@ def exchange(client, sock, agent, token, method, path, body):
     elif token:
         headers["Authorization"] = "Bearer " + token
     try:
-        conn.request(method, path, body.encode(), headers)
+        payload = body.encode()
+        headers["Content-Length"] = str(len(payload))
+        conn.request(method, path, headers=headers)
+        try:
+            if payload:
+                conn.send(payload)
+        except BrokenPipeError:
+            # A revoked grant can close the socket before the body write.
+            # Only a queued denial can explain this race. Never retry a write.
+            data = early_denial(conn.sock)
+            if data is None:
+                raise
+            return 403, json.loads(data)
         response = conn.getresponse()
         data = response.read()
         return response.status, json.loads(data) if data else None
