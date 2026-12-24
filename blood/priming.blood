@@ -45,7 +45,7 @@ fn prime(index: Index, query: str, budget: u64, cached: str, decision: str) -> s
   let left: u64 = 0
   let used: u64 = 0
   if !query.is_empty() {
-    for m in index.search(query) {
+    for m in index.search(query, 1000) {
       let tag = reference(index.records, m.id)
       let escaped = m.content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
       let day = m.recorded_at[0..10].clone()

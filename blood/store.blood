@@ -59,24 +59,6 @@ fn save(dir: str, id: str, recorded: str, content: str) needs { std.os.Libc } fa
   std.os.replace_file_bytes_with_mode(std.bytes.of_str("$dir/$id.md"), std.bytes.of_str(body), .Synced, 0o600)?
 }
 
-fn words(text: str) -> Set<str> {
-  let result = Set.new<str>()
-  let start: u64 = 0
-  let pos: u64 = 0
-  let lower = std.text.lower(text)
-  for ch in lower.chars() {
-    if !std.text.is_alphanumeric(ch) {
-      if pos - start >= 3 { let _ = result.insert(lower[start..pos].clone()) }
-      start = pos + std.text.decode_char(lower, pos).len
-    }
-    pos = pos + std.text.decode_char(lower, pos).len
-  }
-  if pos - start >= 3 { let _ = result.insert(lower[start..pos].clone()) }
-  result
-}
-
-struct Index { records: Vec<Fact>, postings: Map<str, Vec<u64>> }
-
 // Rebuild on each query so an edit or a restore cannot leave stale hits.
 fn rebuild(dir: str, agent: str) -> Index needs { std.os.Libc, std.sys.Fs }
     fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
@@ -95,28 +77,5 @@ fn rebuild(dir: str, agent: str) -> Index needs { std.os.Libc, std.sys.Fs }
   })
   let records = Vec.new<Fact>()
   for entry in move stored { records.push(move entry.fact) }
-  let postings = Map.new<str, Vec<u64>>()
-  for i in 0..records.len() {
-    let terms = words(records[i].content)
-    for term in terms.items_view() {
-      let hits = postings.lookup(term) ?? Vec.new<u64>()
-      hits.push(i)
-      postings.insert(term.clone(), move hits)
-    }
-  }
-  Index { records, postings }
-}
-
-fn Index.search(index: Index, query: str) -> Vec<Fact> {
-  let terms = words(query)
-  let found = Set.new<u64>()
-  for term in terms.items_view() {
-    let hits = index.postings.lookup(term) ?? Vec.new<u64>()
-    for i in hits { let _ = found.insert(i) }
-  }
-  let results = Vec.new<Fact>()
-  for i in 0..index.records.len() {
-    if query.is_empty() || found.contains(i) { results.push(index.records[i].clone()) }
-  }
-  results
+  build_index(move records)
 }
