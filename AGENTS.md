@@ -2,7 +2,7 @@
 
 Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the rules every odonckers repository shares. This file adds only this project's own.
 
-botd-mem is the memory server [botd](https://github.com/odonckers/botd) uses by default, built on botd's `botd-memory-server` package. Its place among the botd repositories is in botd's README, under Repositories.
+The Rust binary `botd-mem` is the memory server [botd](https://github.com/odonckers/botd) uses by default, built on botd's `botd-memory-server` package. See the [planned Blood service](README.md#planned-blood-service) for the future boundary.
 
 ## Rules
 
@@ -12,9 +12,19 @@ botd-mem is the memory server [botd](https://github.com/odonckers/botd) uses by 
 - Ids and `POLICY_VERSION` keep the `botmemd` prefix from the old name, so existing memories keep their ids. Never change them.
 - No process of its own besides `botd-mem serve`, and no network: one owner-only Unix socket.
 
-## Commands
+## Rust checks
 
-- `cargo test`: unit tests, the socket tests in `tests/daemon.rs` and the manual page check.
-- `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`.
-- CI also runs botd's `bot memory check` against a real `botd-mem serve`, from the botd commit in `BOTD_REV` (`.github/workflows/ci.yml`).
+Use a standalone checkout and run `rustup toolchain install`. Cargo fetches the pinned memlib and botd dependencies.
+
+- `cargo test --locked`: unit tests, the socket tests in `tests/daemon.rs` and the manual page check.
+- `cargo fmt --all --check`, `cargo clippy --all-targets --locked -- -D warnings`.
+- CI also runs botd's `botd memory check` against a real `botd-mem serve`, from the botd commit in `BOTD_REV` (`.github/workflows/ci.yml`).
 - The manual pages in `man/man1/` are generated from `src/cli.rs`; rewrite them with `BOTD_MEM_BLESS=1 cargo test --test man` after changing a command, an option or its doc comment.
+
+## When the Blood package lands
+
+Keep the Rust, memory-check and conventions jobs. Add a separate Ubuntu 24.04
+job using [botd's pinned installer](https://github.com/odonckers/botd/blob/bc6c7bf5b0d21567467d6c3769ec705e3e95a3e8/.github/workflows/botd-ci.yml).
+Verify the Blood 0.0.22 archive checksum before extraction. Run `blood check`
+and `blood test --engine vm` in the service package directory. Keep testing
+the real socket and scoped access alongside the VM tests.

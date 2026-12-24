@@ -131,6 +131,6 @@ fn page(command: &Command, see_also: &[&str]) -> String {
         .map(|other| format!(".BR {} (1)", other.replace('-', "\\-")))
         .collect();
     page.push_str(&links.join(",\n"));
-    page.push_str("\n.PP\nThe documentation at https://mem.botd.sh.\n");
+    page.push_str("\n.PP\nFor usage and configuration, see https://github.com/odonckers/memd.\n");
     page
 }
