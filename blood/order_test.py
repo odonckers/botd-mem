@@ -24,8 +24,11 @@ STAMPS = [
 def run(server, wire_stamps):
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        mind = root / ".local/share/botd-mem/minds" / AGENT
-        mind.mkdir(mode=0o700, parents=True)
+        # mkdir(parents=True) applies mode only to the leaf. Every level is private.
+        mind = root
+        for part in (".local", "share", "botd-mem", "minds", AGENT):
+            mind = mind / part
+            mind.mkdir(mode=0o700)
         records = [(f"01938a6e-7c2b-7f3d-9e41-{n:012x}", stamp) for n, stamp in STAMPS]
         ids = [uid for uid, _ in records]
         for uid, stamp in reversed(records):
