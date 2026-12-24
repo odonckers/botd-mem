@@ -3,48 +3,26 @@
 //! memory protocol on an owner-only Unix socket with `botd-memory-server`.
 
 pub mod cli;
-pub mod config;
-mod file;
-mod index;
-mod log;
 mod paths;
-pub mod priming;
 pub mod service;
-mod store;
-mod times;
+
+pub use memlib::{Settings, config, memory, priming, private_dir};
+use memlib::{Store, StorePaths};
 
 use std::fmt;
-use std::fs::{self, DirBuilder};
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use botd_memory_server::body::{EditBody, ImportBody, RememberBody};
 use botd_memory_server::curation::{Exported, Imported, ListQuery, Page};
-pub use botd_memory_server::memory;
 use botd_memory_server::{ApiError, BindError, Call, Server, ServerInfo, Socket};
 use uuid::Uuid;
 
 use crate::memory::{Memory, Mind};
 pub use crate::paths::Layout;
 use crate::priming::{Layers, PrimeRequest};
-use crate::store::Store;
-
-/// How botd-mem fills a priming: the `[priming]` table of its
-/// `config.toml`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Settings {
-    /// Percent of weight each fresh citation adds to a match.
-    pub citation_weight: u16,
-    pub citation_half_life: Duration,
-    pub recent_window: Duration,
-    pub due_window: Duration,
-    /// How many characters of the event the cued layer searches with.
-    pub search_chars: usize,
-}
 
 #[derive(Debug)]
 pub enum StartError {
@@ -125,10 +103,12 @@ impl Daemon {
     }
 
     fn open(layout: &Layout, settings: Settings, socket: Socket) -> Result<Self, StartError> {
-        for dir in [&layout.minds, &layout.minds.join("person")] {
-            private_dir(dir).map_err(failed(format!("creating {}", dir.display())))?;
-        }
-        let store = Store::open(layout, settings)
+        let paths = StorePaths {
+            minds: layout.minds.clone(),
+            index: layout.index.clone(),
+            log: layout.log.clone(),
+        };
+        let store = Store::open(&paths, settings)
             .map_err(failed(format!("opening {}", layout.index.display())))?;
         Ok(Self { socket, store })
     }
@@ -162,7 +142,8 @@ impl Server for BotdMem {
     const CALLS: &'static [Call] = &Call::ALL;
 
     fn prime(&self, agent: &Mind, request: &PrimeRequest) -> Result<Layers, ApiError> {
-        self.store().prime(agent, request)
+        // The protocol checks the prime_with_person grant before dispatch.
+        self.store().prime_with_person(agent, request)
     }
 
     fn remember(&self, agent: &Mind, body: RememberBody) -> Result<Uuid, ApiError> {
@@ -196,22 +177,4 @@ impl Server for BotdMem {
     fn import(&self, mind: &Mind, body: ImportBody) -> Result<Imported, ApiError> {
         self.store().import(mind, body)
     }
-}
-
-fn require_directory(dir: &Path) -> io::Result<()> {
-    if dir.symlink_metadata()?.is_dir() {
-        Ok(())
-    } else {
-        Err(io::Error::other(
-            "Expected a directory without a symbolic link.",
-        ))
-    }
-}
-
-/// Creates `dir` readable only by its owner, or narrows an existing one.
-/// Refuses a symbolic link at the final component.
-pub fn private_dir(dir: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    require_directory(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }

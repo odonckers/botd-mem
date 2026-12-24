@@ -1,6 +1,15 @@
-# botd-mem
+# memd
 
 `botd-mem` is the default memory server for [botd](https://github.com/odonckers/botd). It stores each memory as an editable Markdown file and selects relevant memories for a bot's next turn. It delivers [Priming](https://botd.sh/specs/priming) over an owner-only Unix socket.
+
+The repository is now named `memd`. The package, command, service and paths
+still use `botd-mem` so existing installations can upgrade in place.
+
+| Layer | Responsibility |
+| --- | --- |
+| [botd](https://github.com/odonckers/botd) | Request context for a bot and define the memory protocol |
+| memd | Serve that protocol, enforce socket grants and manage data paths |
+| [memlib](https://github.com/odonckers/memlib) | Store Markdown, maintain the search index and select priming layers |
 
 ## Try it from source
 
@@ -65,9 +74,13 @@ search_chars = 1000           # how many characters of the event the cued layer 
 
 botd connects through the [memory protocol](https://botd.sh/specs/memory). The published `botd-memory-server` 0.2.0 lacks scoped sockets. This checkout pins a compatible Git revision in [Cargo.toml](./Cargo.toml). [CI](./.github/workflows/ci.yml) runs [`botd memory check`](https://botd.sh/commands#botd-memory-check) from that same revision against a disposable unscoped socket. The scoped tests exercise grants and revocation separately.
 
-## How botd-mem uses botd-memory-server
+## How memory requests work
 
-`botd-memory-server` does the protocol: it reads `Memory-Agent`, checks every body, keeps an agent to its own mind and the person's, renders and hashes the layers, and answers `GET /v1/capabilities`. botd-mem implements its `Server` trait in `src/lib.rs`, one method per call, over a store of Markdown files (`src/store.rs`) and a SQLite search index (`src/index.rs`). See [Write a memory server](https://botd.sh/protocols/memory-server) to implement the same interface.
+`botd-memory-server` validates each request and checks access before dispatch.
+The adapter in [src/lib.rs](./src/lib.rs) implements its `Server` trait. For
+priming, the protocol checks `prime_with_person` before the adapter includes
+the person's memories. The embedded store runs in the same process.
+See [Write a memory server](https://botd.sh/protocols/memory-server) to implement the same interface.
 
 <a id="develop"></a>
 

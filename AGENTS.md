@@ -1,4 +1,4 @@
-# botd-mem
+# memd
 
 Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the rules every odonckers repository shares. This file adds only this project's own.
 
@@ -7,8 +7,8 @@ botd-mem is the memory server [botd](https://github.com/odonckers/botd) uses by 
 ## Rules
 
 - Only the memory protocol, through `botd-memory-server`. No reading botd's files, database or configuration. The memory protocol and Priming are specified in botd (`docs/specs/`); a change a client could observe goes there first.
-- Its own paths under the name `botd-mem` (`src/paths.rs`) and its own `config.toml` (`src/config.rs`). Every key is documented in `README.md`, and an unknown key is an error.
-- Each memory is a Markdown file a person can read and edit. The index is a cache, built again from the files.
+- Its own paths under the name `botd-mem` (`src/paths.rs`) and its own `config.toml` (parsed by `memlib::config`). Every key is documented in `README.md`, and an unknown key is an error.
+- The reusable store lives in [memlib](https://github.com/odonckers/memlib). Each memory is a Markdown file a person can read and edit. The index is a cache, built again from the files.
 - Ids and `POLICY_VERSION` keep the `botmemd` prefix from the old name, so existing memories keep their ids. Never change them.
 - No process of its own besides `botd-mem serve`, and no network: one owner-only Unix socket.
 

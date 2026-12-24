@@ -36,22 +36,19 @@ dependencies = [
  "botd-memory-server",
  "clap",
  "clap_mangen",
- "rusqlite",
+ "memlib",
  "rustix",
- "serde",
  "serde_json",
  "tempfile",
  "time",
  "tokio",
- "toml",
- "toml_edit",
  "uuid",
 ]
 
 [[package]]
 name = "botd-memory-server"
 version = "0.2.0"
-source = "git+https://github.com/odonckers/botd?rev=deb25658e9b0f99a99eff1df16713db31d908844#deb25658e9b0f99a99eff1df16713db31d908844"
+source = "git+https://github.com/odonckers/botd?rev=3454964f51d157e7598460c45e34587d0b9a8345#3454964f51d157e7598460c45e34587d0b9a8345"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -436,6 +433,21 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "memlib"
+version = "0.1.0"
+source = "git+https://github.com/odonckers/memlib?rev=397cd7dd580c8f561e34c55130a600b81a1c3dd3#397cd7dd580c8f561e34c55130a600b81a1c3dd3"
+dependencies = [
+ "botd-memory-server",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "time",
+ "toml",
+ "toml_edit",
+ "uuid",
+]
 
 [[package]]
 name = "mio"
