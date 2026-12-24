@@ -66,6 +66,23 @@ def run():
             # Rust edits the indexed copy. Blood has no persistent winner.
             assert call(sock, "PATCH", a, content="edited")[0] == 200
 
+        # A restored filename need not be a UUID. Only the declared ID matters.
+        for server in (RUST, BLOOD):
+            named = restore()
+            folder = named / MIND
+            (folder / second).rename(folder / "garden-notes.md")
+            before = snapshot(folder)
+            assert before == {Path(a + ".md"): original[Path(a + ".md")],
+                              Path("garden-notes.md"): original[second]}
+            with ExitStack() as stack:
+                sock = start(stack, server, named)
+                assert call(sock, "DELETE", a) == conflict
+                assert snapshot(folder) == before
+                if server == BLOOD:
+                    assert call(sock, "PATCH", a, content="edited")[0] == 501
+                    assert snapshot(folder) == before
+            print("garden-notes.md conflict and both files preserved", server)
+
         edited = restore()
         with ExitStack() as stack:
             sock = start(stack, BLOOD, edited)
