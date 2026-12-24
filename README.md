@@ -1,8 +1,15 @@
 # memd
 
+memd stores editable Markdown memories for [botd](https://github.com/odonckers/botd).
+It selects context for a bot's next turn and delivers [Priming](https://botd.sh/specs/priming)
+over an owner-only Unix socket.
+
+[Install botd with `botd-mem`](https://botd.sh/install) or [build the Rust server from source](#try-it-from-source).
+On Linux you can also [try the Blood preview](#blood-preview) from source.
+
 ## Current Rust server
 
-`botd-mem` is the default memory server for [botd](https://github.com/odonckers/botd). It stores each memory as an editable Markdown file and selects relevant memories for a bot's next turn. It delivers [Priming](https://botd.sh/specs/priming) over an owner-only Unix socket.
+The default memory server is the Rust executable `botd-mem`.
 
 The repository is now named `memd`. The package, command, service and paths
 still use `botd-mem` so existing installations can upgrade in place.
@@ -13,16 +20,35 @@ still use `botd-mem` so existing installations can upgrade in place.
 | memd | Serve that protocol, enforce socket grants and manage data paths |
 | [memlib](https://github.com/odonckers/memlib) | Store Markdown, maintain the search index and select priming layers |
 
-## Planned Blood service
+<a id="planned-blood-service"></a>
 
-Under [the component plan](https://github.com/odonckers/botd/issues/193),
-`memd` will become the canonical executable. It will own Markdown storage,
-memory IDs, indexing, authorization, recall and Priming. Both botd and
-independent clients will use the same public [memlib SDK](https://github.com/odonckers/memlib)
-to talk to the service. The migration keeps `botd-mem` available for
-existing callers. Use the Rust commands below today.
+## Blood preview
+
+The standalone Blood server runs as `memd serve`. It checks scoped grants,
+stores Markdown facts, rebuilds its search index and serves cued Priming.
+It supports `remember`, `list`, `read`, `edit`, `forget` and `prime`.
+
+Follow the [server setup and socket tests](blood/README.md) with Blood 0.0.22.
+Use a fresh private home, synthetic data and a temporary token. Keep real
+credentials and existing memory stores with the Rust service.
+
+For example, save a fact and find it again with the
+[memlib Blood SDK](https://github.com/odonckers/memlib/blob/main/blood/README.md).
+Grant `scout` the calls `remember`, `list` and `prime_with_person` on the test socket.
+
+```blood
+let client = memlib.scoped(socket, "scout", token)?
+let saved = client.remember("fact", "The orchard gate sticks.")?
+let page = client.recall("orchard")?
+let layers = client.prime("orchard")?
+```
+
+The recall page includes the saved ID. The cued layer includes the gate note.
+Making `memd` the default is [planned](https://github.com/odonckers/botd/issues/193).
 
 ## Try it from source
+
+The commands and configuration below apply to the Rust server.
 
 From this checkout with Rust 1.99.1, print the paths before starting the server. This command does not start a service or migrate data.
 
@@ -35,7 +61,7 @@ To install just the Rust binary from this checkout, run
 [manual pages](man/man1/) ship in the source tree. Cargo installs only
 the executable.
 
-For a complete installation, see [Install botd and its memory server](https://botd.sh/install). Check `botd status` before starting another server. If you used `botmemd`, review the [first-start migration](#where-it-keeps-things) first.
+Check `botd status` before starting another server. If you used `botmemd`, review the [first-start migration](#where-it-keeps-things) first.
 
 ## Use
 
@@ -51,7 +77,7 @@ botd-mem paths                     # where everything lives
 
 ## Scoped memory access
 
-With no `BOTD_MEM_ACCESS_FILE`, the server trusts the local account. Do not share that account with untrusted processes. Set it to the absolute path of an owner-only [access policy](https://botd.sh/specs/memory) to restrict requests by agent, credential and operation. For a bot with a stable identity, grant access to `bot-<uuid>` using its UUID. A grant for a display name cannot substitute for this identity. The server checks the policy on each request. A missing or invalid policy prevents startup before socket binding or data migration. Older builds may ignore the variable. Never unset it to recover from a startup failure.
+With no `BOTD_MEM_ACCESS_FILE`, `botd-mem` trusts the local account. Do not share that account with untrusted processes. Set it to the absolute path of an owner-only [access policy](https://botd.sh/specs/memory) to restrict requests by agent, credential and operation. For a bot with a stable identity, grant access to `bot-<uuid>` using its UUID. A grant for a display name cannot substitute for this identity. The server checks the policy on each request. A missing or invalid policy prevents startup before socket binding or data migration. Older builds may ignore the variable. Never unset it to recover from a startup failure.
 
 The generic service installer cannot preserve an access policy and refuses installation while the variable is set. Configure the absolute policy path in the service environment for every start. Verify an unauthenticated data request fails and an explicitly authorized request succeeds, including after restart. A capabilities response alone cannot confirm enforcement.
 
@@ -79,7 +105,7 @@ Every key is optional, and a key botd-mem does not know is an error. It is read 
 
 ```toml
 [priming]
-citation_weight = 50          # percent of weight each fresh citation adds to a match; 0 ranks by text alone
+citation_weight = 50          # percent of weight each fresh citation adds to a match. 0 ranks by text alone
 citation_half_life = "30d"    # how long until a citation counts half (1d to 3650d)
 recent_window = "14d"         # how far back the recent layer reaches for the bot's episodes
 due_window = "7d"             # how soon an intent must fall due to stand in the recent layer
