@@ -1,5 +1,7 @@
 # memd
 
+## Current Rust server
+
 `botd-mem` is the default memory server for [botd](https://github.com/odonckers/botd). It stores each memory as an editable Markdown file and selects relevant memories for a bot's next turn. It delivers [Priming](https://botd.sh/specs/priming) over an owner-only Unix socket.
 
 The repository is now named `memd`. The package, command, service and paths
@@ -11,6 +13,15 @@ still use `botd-mem` so existing installations can upgrade in place.
 | memd | Serve that protocol, enforce socket grants and manage data paths |
 | [memlib](https://github.com/odonckers/memlib) | Store Markdown, maintain the search index and select priming layers |
 
+## Planned Blood service
+
+Under [the component plan](https://github.com/odonckers/botd/issues/193),
+`memd` will become the canonical executable. It will own Markdown storage,
+memory IDs, indexing, authorization, recall and Priming. Both botd and
+independent clients will use the same public [memlib SDK](https://github.com/odonckers/memlib)
+to talk to the service. The migration keeps `botd-mem` available for
+existing callers. Use the Rust commands below today.
+
 ## Try it from source
 
 From this checkout with Rust 1.99.1, print the paths before starting the server. This command does not start a service or migrate data.
@@ -19,7 +30,12 @@ From this checkout with Rust 1.99.1, print the paths before starting the server.
 cargo run --locked -- paths
 ```
 
-[Install botd and its memory server](https://botd.sh/install) before using the commands below. Check `botd status` before starting another server. If you used `botmemd`, review the [first-start migration](#where-it-keeps-things) first.
+To install just the Rust binary from this checkout, run
+`cargo install --locked --path . --bin botd-mem`. The generated
+[manual pages](man/man1/) ship in the source tree. Cargo installs only
+the executable.
+
+For a complete installation, see [Install botd and its memory server](https://botd.sh/install). Check `botd status` before starting another server. If you used `botmemd`, review the [first-start migration](#where-it-keeps-things) first.
 
 ## Use
 
