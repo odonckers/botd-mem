@@ -17,8 +17,9 @@ test "canonical fact round trips Markdown without trimming a trailing newline" {
   let id = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
   let text = "# Line\n+++\n\n"
   let stamp = "2026-12-24T00:00:00Z"
-  let file = markdown(id, stamp, text)
+  let file = markdown(id, stamp, text, true)
   let record = parse_fact(file, id, "scout", stamp)?
+  assert record.fact.pinned
   assert record.fact.content == text
   assert record.fact.id == id
   let mismatch: Option<StoredFact> = try parse_fact(file, "wrong", "scout", stamp)
@@ -28,13 +29,13 @@ test "canonical fact round trips Markdown without trimming a trailing newline" {
 test "the index key preserves nanoseconds without rewriting the recorded timestamp" {
   let id = "01938a6e-7c2b-7f3d-9e41-2a5b6c7d8e9f"
   let stamp = "2026-01-01T01:00:00.260000001+01:00"
-  let file = markdown(id, stamp, "orchard")
+  let file = markdown(id, stamp, "orchard", false)
   let entry = parse_fact(file, id, "scout", "2026-01-02T00:00:00Z")?
   let earlier = std.time.parse_rfc3339("2026-01-01T00:00:00.26Z")?
   assert entry.recorded.ns == earlier.ns + 1
-  assert entry.fact.recorded_at == stamp
-  assert markdown(id, entry.fact.recorded_at, entry.fact.content) == file
-  let invalid: Option<StoredFact> = try parse_fact(markdown(id, "bad", "orchard"), id, "scout", stamp)
+  assert entry.fact.recorded_at == "2026-01-01T00:00:00.260Z"
+  assert markdown(id, entry.stamp, entry.fact.content, false) == file
+  let invalid: Option<StoredFact> = try parse_fact(markdown(id, "bad", "orchard", false), id, "scout", stamp)
   assert invalid.is_none()
 }
 

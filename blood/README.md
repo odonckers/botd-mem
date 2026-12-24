@@ -18,7 +18,7 @@ bash verify.sh ../target/debug/botd-mem
 The script verifies the pinned exchanges.json digest, builds memd and creates
 a temporary botd-mem symlink. It runs the same 24 exchanges against separate
 Rust and Blood sockets. The first request compares discovery explicitly. Blood
-identifies itself as memd and omits pin, export and import. Authorized calls to those routes return 501. A missing grant returns 403 first.
+identifies itself as memd and omits export and import. Authorized calls to those routes return 501. A missing grant returns 403 first.
 The remaining 23 responses must match the reference after binding UUIDs and
 timestamps by record and field, checking decision IDs and recomputing refs,
 token counts and context hashes. The replay uses a separate pair of private
@@ -34,8 +34,9 @@ python3 -B ranking_test.py ../target/debug/botd-mem "$work/memd"
 ```
 
 Both tests use identical Markdown facts on the two sockets.
-Blood sorts at nanosecond precision and returns the stored timestamp text.
-Rust renders UTC milliseconds. `order_test.py` checks each spelling exactly.
+Both sort at nanosecond precision and render UTC milliseconds on the wire.
+Blood keeps the original timestamp spelling when editing Markdown.
+`order_test.py` checks offsets, fractional seconds and ties.
 `ranking_test.py` compares one-result pages, cued IDs, rendered text and
 context hashes. It covers an older "orchard gate" and a newer "orchard path"
 for the query "orchard gate", including a budget that fits only one fact.
@@ -78,6 +79,9 @@ supports serve only. Keep Rust installed for its other commands.
   Invalid kinds and out-of-range payload integers return 400. Valid non-fact
   kinds and payload objects return 501. Only canonical fact front matter
   is editable. Other formats fail closed.
+- PUT and DELETE /v1/memories/{id}/pin set and clear a fact's pin. Both
+  require the pin grant. Repeating the operation leaves the file unchanged.
+  Use pinned=true to select pins before pagination.
 - GET /v1/memories accepts q, repeated kind, pinned, limit (1–500, default 50)
   and cursor. Use the returned next string as the next cursor. The index rebuilds from
   active Markdown on each query. With no `q`, results sort by the instant in
@@ -88,8 +92,10 @@ supports serve only. Keep Rust installed for its other commands.
 - POST /v1/prime requires 1 to 20,000 characters of event text. Optional
   kind must be message, routine or event. The server validates channel and
   subject UUIDs, layer budgets and standing_hash (up to 100 characters).
-  Channel and subject metadata do not rank these facts. Only the cued layer
-  can contain facts. The service uses the legacy
+  Channel and subject metadata do not rank these facts. Pinned facts fill standing oldest
+  first until one exceeds the budget. Matching facts outside that selection
+  compete for cued space. A matching standing_hash suppresses standing text
+  and items while keeping the full context hash. The service uses the legacy
   botmemd.one-reader.v1 identifier. No person data, standing traits, episodes,
   intents, citation log or cross-turn weighting are implemented.
 - This is a blocking one-request server with a 16 KiB header and 1 MiB
@@ -98,7 +104,7 @@ supports serve only. Keep Rust installed for its other commands.
 
 ## Search and cued Priming
 
-For a single mind of unpinned facts, [ranking.blood](ranking.blood) follows
+For a single mind of facts, [ranking.blood](ranking.blood) follows
 [pinned memlib](https://github.com/odonckers/memlib/tree/98afd67c13789e12dc063c4d248c9a732b49e7fe/src).
 It uses `priming.rs` query rules and `stopwords.txt`. Listing uses the entire
 query. Priming uses the first 1,000 event characters, the Rust default.
@@ -128,7 +134,7 @@ List, search and Priming omit records that cannot decode as UTF-8 or parse
 as canonical facts. A direct GET for an omitted ID returns 404. This includes
 valid formats outside the supported subset, so a missing result cannot prove
 that a file is absent. A repaired canonical file returns on the next query.
-Unsafe file modes, links and I/O errors still fail the scan. PATCH and DELETE
+Unsafe file modes, links and I/O errors still fail the scan. Pin changes, PATCH and DELETE
 check the original files independently and refuse unverifiable mutations.
 
 Run `python3 -B damage_test.py "$work/memd" ../target/debug/botd-mem` to
@@ -136,14 +142,14 @@ check live damage, repair, restart and Rust reattachment on malformed TOML.
 
 ## Resolve a duplicate ID before editing or forgetting
 
-After authorization, PATCH and DELETE check the target mind's active Markdown
+After authorization, pin changes, PATCH and DELETE check the target mind's active Markdown
 files. The server checks the ID in each file's front matter, including files
 with a different basename or an uppercase extension. Hidden files, the
 `forgotten/` archive and other minds are outside this check.
 
 - DELETE returns `409 conflict` when two active facts declare the target ID.
   This matches the [memory protocol](https://github.com/odonckers/botd/blob/c23ababb479aecbd4fc5ec76bec06b9ac4e40392/docs/specs/memory.md).
-- PATCH returns `501 unsupported` for an ambiguous edit. Rust edits its
+- PATCH and pin changes return `501 unsupported` for an ambiguous edit. Rust edits its
   indexed copy. The preview has no persistent choice between copies.
 - If an unreadable, unsafe or unsupported file prevents verification,
   the preview refuses the mutation with `500 internal`. This can block

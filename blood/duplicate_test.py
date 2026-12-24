@@ -11,7 +11,7 @@ from replay import exchange, policy, start
 RUST, BLOOD = sys.argv[1:]
 AGENT = "scout"
 TOKEN = "ab" * 32
-CALLS = ["remember", "read", "edit", "forget"]
+CALLS = ["remember", "read", "edit", "forget", "pin"]
 ROUTE = "/v1/memories"
 MIND = Path(".local/share/botd-mem/minds/scout")
 
@@ -80,6 +80,8 @@ def run():
                 assert snapshot(folder) == before
                 if server == BLOOD:
                     assert call(sock, "PATCH", a, content="edited")[0] == 501
+                    for method in ("PUT", "DELETE"):
+                        assert call(sock, method, a + "/pin")[0] == 501
                     assert snapshot(folder) == before
             print("garden-notes.md conflict and both files preserved", server)
 
