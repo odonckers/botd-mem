@@ -28,6 +28,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert actual == expected, (env, actual, expected)
         if env:
             assert actual[0] == 0 and len(actual[1].splitlines()) == 5
+    for name in ["XDG_RUNTIME_DIR", "HOME", *xdg[:-1]]:
+        env = {"HOME": home, name: bytes(root) + b"/invalid-\xff"}
+        code, out, err = result(blood, env)
+        assert (code, out) == (1, b""), (name, code, out)
+        assert err == f"memd: {name} must be valid UTF-8\n".encode(), (name, err)
     assert result(blood, {"HOME": home}, "extra")[:2] == (2, b"")
     assert not list(root.iterdir())
-    print("paths, XDG overrides, fallback, missing HOME and no side effects passed")
+    print("paths, XDG overrides, fallback, invalid UTF-8, missing HOME and no side effects passed")
