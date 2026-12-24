@@ -1131,3 +1131,29 @@ fn duplicate_conflicts_are_local_to_the_target_id_and_mind() {
     assert_eq!(mem.call("GET", &path, Some("pip"), None).0, 404);
     assert_eq!(mem.call("GET", &path, Some("scout"), None).0, 200);
 }
+
+#[test]
+fn an_open_connection_cannot_hold_the_store_across_restart() {
+    use std::io::BufRead as _;
+    use std::time::Duration;
+
+    let mut mem = Mem::start();
+    let id = mem.remember("scout", &json!({"kind":"fact","content":"Persistent note"}));
+    let mut stream = UnixStream::connect(&mem.layout.socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    stream
+        .write_all(b"GET /v1/capabilities HTTP/1.1\r\nhost: localhost\r\n\r\n")
+        .unwrap();
+    let mut reader = std::io::BufReader::new(stream);
+    let mut status = String::new();
+    reader.read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 200"));
+    mem.restart();
+    let mut rest = Vec::new();
+    reader.read_to_end(&mut rest).unwrap();
+    let (code, body) = mem.call("GET", &format!("/v1/memories/{id}"), Some("scout"), None);
+    assert_eq!(code, 200);
+    assert_eq!(body["content"], "Persistent note");
+}

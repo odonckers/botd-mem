@@ -5,8 +5,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
-repository = "https://github.com/odonckers/botd-mem"
-homepage = "https://mem.botd.sh"
+repository = "https://github.com/odonckers/memd"
+homepage = "https://botd.sh"
 readme = "README.md"
 keywords = ["botd", "memory", "priming", "agents"]
 categories = ["command-line-utilities"]
@@ -16,20 +16,17 @@ name = "botd-mem"
 path = "src/main.rs"
 
 [dependencies]
+memlib = { git = "https://github.com/odonckers/memlib", rev = "98afd67c13789e12dc063c4d248c9a732b49e7fe" }
 # Pin the scoped socket implementation until the next crates.io release.
-botd-memory-server = { git = "https://github.com/odonckers/botd", rev = "deb25658e9b0f99a99eff1df16713db31d908844" }
+botd-memory-server = { git = "https://github.com/odonckers/botd", rev = "65582302424c758eebd4ab4dd0959873c4c03a49" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
-rusqlite = { version = "0.41.1", features = ["bundled"] }
 rustix = { version = "1", features = ["process"] }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
-time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
-toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
-toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 uuid = { version = "1.29.3", default-features = false, features = ["serde", "std", "v5", "v7"] }
 
 [dev-dependencies]
+serde_json = "1.0.157"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
 clap_mangen = "0.3.4"
 tempfile = "3"
 

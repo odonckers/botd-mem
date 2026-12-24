@@ -16,7 +16,7 @@ env:
   CARGO_TERM_COLOR: always
   # The botd commit whose `botd memory check` botd-mem must pass. Raise it
   # with the botd-memory-server pin in Cargo.toml.
-  BOTD_REV: deb25658e9b0f99a99eff1df16713db31d908844
+  BOTD_REV: 65582302424c758eebd4ab4dd0959873c4c03a49
 
 jobs:
   rust:
