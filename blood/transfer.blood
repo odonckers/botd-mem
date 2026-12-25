@@ -93,7 +93,7 @@ fn import_files(dir: str, agent: str, body: str, obj: std.json.Cursor) -> Reply
       refused.push(Refusal { path: doc.path.clone(), message })
       continue
     }
-    if row.text.len() > 1048576 {
+    if row.text.len() > MAX_MARKDOWN_BYTES {
       refused.push(Refusal { path: doc.path.clone(), message: "The stored file would exceed 1 MiB." })
       continue
     }
