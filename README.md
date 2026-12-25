@@ -45,10 +45,20 @@ Review [first-start moves](#where-it-keeps-things) and
 - Run `botd-mem serve` in the foreground. Look for `serving on` and the
   socket path. Stop with Ctrl-C or SIGTERM. Exit 4 means another server
   is listening. Check its path before retrying.
-- For a trusted, unscoped account, `botd-mem service install` removes any
-  old `botmemd` service, registers a systemd user unit on Linux or launchd
-  agent on macOS and prints the start command. Follow that command.
-  `botd-mem service uninstall` stops and removes the registered service.
+- For a trusted, unscoped account, `botd-mem service install` writes a
+  systemd user unit on Linux or a launchd agent on macOS. It removes an
+  existing `botmemd` service file. Confirm the previous server has exited
+  before running the printed start command.
+- `botd-mem service uninstall` asks the service manager to stop the
+  service and removes its file even if the stop request fails. With no
+  file it succeeds without requesting a stop. A foreground server can
+  keep running.
+
+Before [backup or restore](#back-up-and-restore), confirm the server
+process has exited and the socket shown by `botd-mem paths` no longer
+accepts connections. If it still responds, stop the process through its
+manager or foreground terminal and check again. Exit 0 from uninstall
+alone does not confirm shutdown.
 
 ## Scoped memory access
 

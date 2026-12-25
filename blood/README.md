@@ -2,7 +2,7 @@
 
 # Try the Blood memory service
 
-On Linux, [save and read a fact with the Unix client](https://github.com/odonckers/memlib/blob/main/blood/README.md#save-and-read-by-id).
+On Linux, [save and read a fact with the Unix client](https://github.com/odonckers/memlib/blob/main/blood/README.md#install-in-a-clean-project).
 The client checks that a denied delete leaves the fact readable.
 Use only synthetic data, temporary grants and a fresh private home.
 
@@ -193,5 +193,5 @@ executable alias, backs up and restores with `botd-mem`, then compares
 Markdown, IDs, recall and context hashes. No botd process runs.
 
 For additional replay through the SDK set `MEMLIB_CLIENT` to the absolute
-path of the built [example client](https://github.com/odonckers/memlib/blob/main/blood/README.md#save-and-read-by-id)
+path of the built [example client](https://github.com/odonckers/memlib/blob/main/blood/README.md#install-in-a-clean-project)
 when running `verify.sh`.
