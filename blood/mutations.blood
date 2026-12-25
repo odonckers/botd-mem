@@ -21,11 +21,17 @@ fn declared_fact(file: str, agent: str) -> StoredFact fails { Invalid, std.Malfo
   parse_fact(file, fields[1], agent, "")?
 }
 
+fn mutation_entries(dir: str) -> Vec<std.sys.DirEntry> needs { std.os.Libc } fails { std.os.Errno, Invalid } {
+  let listing = std.os.list_dir_lossless(dir)?
+  if !listing.invalid.is_empty() { fail Invalid {} }
+  listing.entries
+}
+
 fn duplicate_id(dir: str, agent: str, id: str) -> bool needs { std.os.Libc, std.sys.Fs }
     fails { std.os.Errno, Invalid, std.sys.IoError } {
   let seen = false
   let unknown = false
-  for entry in std.sys.Fs.list(dir)? {
+  for entry in mutation_entries(dir)? {
     if entry.name.starts_with(".") || !std.text.lower(entry.name).ends_with(".md") { continue }
     let row: Option<str> = try declared_id("$dir/${entry.name}", agent)
     // A known conflict takes precedence regardless of directory iteration order.

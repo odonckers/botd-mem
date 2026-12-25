@@ -31,7 +31,34 @@ def snapshot(mind):
     return {p.relative_to(mind): p.read_bytes() for p in mind.rglob("*") if p.is_file()}
 
 
+def invalid_name(server):
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+        root = Path(tmp)
+        policy(root, AGENT, CALLS + ["import"], TOKEN)
+        sock = start(stack, server, root)
+        uid = create(sock, "orchard")
+        mind = root / MIND
+        source = mind / (uid + ".md")
+        copy = mind / "copy-\udcff.md"
+        copy.write_bytes(source.read_bytes())
+        copy.chmod(0o600)
+        before = snapshot(mind)
+        assert call(sock, "DELETE", uid)[0] == 500
+        assert call(sock, "PATCH", uid, content="changed")[0] == 500
+        assert call(sock, "PUT", uid + "/pin")[0] == 500
+        assert call(sock, "POST", kind="fact", content="another")[0] == 500
+        body = json.dumps({"files": [{"path": source.name, "content": source.read_text().replace("orchard", "changed")}]})
+        assert exchange(None, sock, AGENT, TOKEN, "POST", "/v1/import", body)[0] == 500
+        assert snapshot(mind) == before
+        assert call(sock, "GET", uid)[1]["content"] == "orchard"
+        copy.unlink()
+        assert call(sock, "DELETE", uid)[0] == 204
+        assert call(sock, "GET", uid)[0] == 404
+
+
 def run():
+    for server in (RUST, BLOOD):
+        invalid_name(server)
     with ExitStack() as homes:
         def home():
             root = Path(homes.enter_context(tempfile.TemporaryDirectory()))
