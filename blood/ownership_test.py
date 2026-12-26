@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 from replay import exchange, policy, start
 
@@ -68,6 +69,16 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         os.close(fd)
     with ExitStack() as stack:
+        sock = start(stack, sys.argv[1], root)
+        assert listing() == 200
+    launch = subprocess.Popen
+
+    def trailing_home(*args, env, **kwargs):
+        for name in ("HOME", "MEMD_TEST_HOME", "XDG_RUNTIME_DIR"):
+            env[name] = str(root) + "/"
+        return launch(*args, env=env, **kwargs)
+
+    with ExitStack() as stack, patch("replay.subprocess.Popen", trailing_home):
         sock = start(stack, sys.argv[1], root)
         assert listing() == 200
     print("exclusive minds ownership, replacement refusal and crash recovery passed")

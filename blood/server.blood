@@ -151,6 +151,10 @@ fn run() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Ra
   if !root.starts_with("/") || root == "/" ||
       root != (std.sys.Env.var("HOME") ?? "") || root != (std.sys.Env.var("XDG_RUNTIME_DIR") ?? "") ||
       !access.starts_with("/") || !std.os.exists(root)? { fail Invalid {} }
+  let end = root.len()
+  while end > 1 && root.byte(end - 1) == 47 { end = end - 1 }
+  if end == 1 { fail Invalid {} }
+  root = root[0..end].clone()
   check_path(root)?
   directory(root)?
   let _ = policy(access)?
