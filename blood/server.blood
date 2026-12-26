@@ -80,7 +80,25 @@ fn read_request(home: Home, fd: std.os.Fd) -> Request
   request
 }
 
-fn dispatch(home: Home, r: Request) -> Reply
+fn check_path(path: str) needs { std.os.Libc } fails { Invalid, std.os.Errno } {
+  let current = ""
+  for part in path[1..path.len()].clone().split("/") {
+    if part.is_empty() || part == "." || part == ".." { fail Invalid {} }
+    current.push("/$part")
+    if (std.sys.stat_mode(std.os.lstat(current)?) & 0o170000) != 0o040000 { fail Invalid {} }
+  }
+}
+
+fn check_minds(path: str, owner: std.os.Fd) needs { std.os.Libc } fails { Invalid, std.os.Errno } {
+  check_path(path)?
+  let held = owner.fstat()?
+  let st = std.os.lstat(path)?
+  let .Some(uid) = std.os.current_euid() else { fail Invalid {} }
+  if std.sys.stat_dev(held) != std.sys.stat_dev(st) || std.sys.stat_ino(held) != std.sys.stat_ino(st) ||
+      std.sys.stat_mode(st) != 0o40700 || std.sys.stat_uid(st) != uid { fail Invalid {} }
+}
+
+fn dispatch(home: Home, owner: std.os.Fd, r: Request) -> Reply
     needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
   if r.public() {
     return Reply { status: 200, body: "{\"protocol\":\"0.1\",\"priming\":\"0.6-draft\",\"server\":{\"name\":\"memd\",\"version\":\"0.1.0\"},\"calls\":[\"prime\",\"remember\",\"list\",\"read\",\"edit\",\"pin\",\"forget\",\"export\",\"import\"]}" }
@@ -91,6 +109,7 @@ fn dispatch(home: Home, r: Request) -> Reply
   if !allowed { return denied() }
   if call.is_empty() { return error(404, "not_found", "No such route.") }
   try {
+    check_minds(home.minds, owner)?
     let dir = "${home.minds}/${r.agent}"
     directory(dir)?
     route(r, call, dir, home.state)?
@@ -101,7 +120,7 @@ fn dispatch(home: Home, r: Request) -> Reply
   }
 }
 
-fn serve_one(home: Home, fd: std.os.Fd)
+fn serve_one(home: Home, owner: std.os.Fd, fd: std.os.Fd)
     needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.os.Errno } {
   let .Some(uid) = std.os.current_euid() else { return }
@@ -109,7 +128,7 @@ fn serve_one(home: Home, fd: std.os.Fd)
   std.os.set_nonblocking(fd)?
   let reply = try {
     let r = read_request(home, fd)?
-    dispatch(home, r)
+    dispatch(home, owner, r)
   } catch {
     std.os.Errno { code } if code == std.os.ETIMEDOUT => return,
     Denied {} => { std.sys.Stdio.eprintln("memory authentication denied"); denied() },
@@ -132,6 +151,11 @@ fn run() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Ra
   if !root.starts_with("/") || root == "/" ||
       root != (std.sys.Env.var("HOME") ?? "") || root != (std.sys.Env.var("XDG_RUNTIME_DIR") ?? "") ||
       !access.starts_with("/") || !std.os.exists(root)? { fail Invalid {} }
+  let end = root.len()
+  while end > 1 && root.byte(end - 1) == 47 { end = end - 1 }
+  if end == 1 { fail Invalid {} }
+  root = root[0..end].clone()
+  check_path(root)?
   directory(root)?
   let _ = policy(access)?
   let runtime = "$root/botd-mem"
@@ -139,6 +163,14 @@ fn run() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Ra
   let lock = std.os.open(runtime, std.os.O_RDONLY, 0)?
   defer std.os.close_quiet(move lock)
   std.os.flock(lock, .ExclusiveNonBlocking)?
+  let minds = root.clone()
+  let parts: Vec<str> = [".local", "share", "botd-mem", "minds"]
+  for part in parts { minds.push("/$part"); directory(minds)? }
+  let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_directory() | std.os.o_nofollow()
+  let owner = std.os.open(minds, flags, 0)?
+  defer std.os.close_quiet(move owner)
+  std.os.flock(owner, .ExclusiveNonBlocking)?
+  check_minds(minds, owner)?
   let socket = "$runtime/memory.sock"
   if std.os.exists(socket)? {
     if (std.sys.stat_mode(std.os.lstat(socket)?) & 0o170000) != 0o140000 { fail Invalid {} }
@@ -151,16 +183,13 @@ fn run() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Ra
       _ => ?,
     }
   }
-  let minds = root.clone()
-  let parts: Vec<str> = [".local", "share", "botd-mem", "minds"]
-  for part in parts { minds.push("/$part"); directory(minds)? }
   let home = Home { minds, policy: access, state: "$root/.local/state" }
   let listener = std.os.unix_listen_with_mode(socket, 16, 0o600)?
   defer std.os.close_quiet(move listener)
   while true {
     let fd = std.os.unix_accept(listener)?
     defer std.os.close_quiet(move fd)
-    let _ = (try serve_one(home, fd)).ok()
+    let _ = (try serve_one(home, owner, fd)).ok()
   }
 }
 
