@@ -140,6 +140,7 @@ fn route(r: Request, call: str, dir: str, state: str) -> Reply
     }
     if !fields(obj, ["kind", "content"])? { return bad("Expected kind and content.") }
     if kind != "fact" { return unsupported() }
+    let _ = mutation_entries(dir)?
     let id = std.Uuid.v7()?.text()
     save(dir, id, markdown(id, timestamp(std.time.wall_ns()), content, false))?
     return Reply { status: 201, body: "{\"id\":\"$id\"}" }

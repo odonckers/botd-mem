@@ -17,7 +17,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use botd_memory_server::body::{EditBody, ImportBody, RememberBody};
 use botd_memory_server::curation::{Exported, Imported, ListQuery, Page};
-use botd_memory_server::{ApiError, BindError, Call, Server, ServerInfo, Socket};
+use botd_memory_server::{ApiError, BindError, Call, Code, Server, ServerInfo, Socket};
 use uuid::Uuid;
 
 use crate::memory::{Memory, Mind};
@@ -77,6 +77,7 @@ fn bind(layout: &Layout) -> Result<Socket, StartError> {
 pub struct Daemon {
     socket: Socket,
     store: Store,
+    minds: PathBuf,
 }
 
 impl Daemon {
@@ -110,7 +111,11 @@ impl Daemon {
         };
         let store = Store::open(&paths, settings)
             .map_err(failed(format!("opening {}", layout.index.display())))?;
-        Ok(Self { socket, store })
+        Ok(Self {
+            socket,
+            store,
+            minds: paths.minds,
+        })
     }
 
     pub fn socket(&self) -> &Path {
@@ -124,17 +129,45 @@ impl Daemon {
             version: env!("CARGO_PKG_VERSION"),
             policy_version: priming::POLICY_VERSION,
         };
-        botd_memory_server::serve(BotdMem(Mutex::new(self.store)), info, self.socket, shutdown)
-            .await;
+        botd_memory_server::serve(
+            BotdMem {
+                store: Mutex::new(self.store),
+                minds: self.minds,
+            },
+            info,
+            self.socket,
+            shutdown,
+        )
+        .await;
     }
 }
 
 /// The store as a memory server: one call at a time.
-struct BotdMem(Mutex<Store>);
+struct BotdMem {
+    store: Mutex<Store>,
+    minds: PathBuf,
+}
 
 impl BotdMem {
     fn store(&self) -> MutexGuard<'_, Store> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn writer(&self, mind: &Mind) -> Result<MutexGuard<'_, Store>, ApiError> {
+        let store = self.store();
+        let dir = self.minds.join(mind.as_str());
+        match dir.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(store),
+            Err(e) => return Err(e.into()),
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(ApiError::new(Code::Internal, "Invalid mind directory.")),
+        }
+        for entry in dir.read_dir()? {
+            if entry?.file_name().to_str().is_none() {
+                return Err(ApiError::new(Code::Internal, "Invalid memory filename."));
+            }
+        }
+        Ok(store)
     }
 }
 
@@ -147,7 +180,7 @@ impl Server for BotdMem {
     }
 
     fn remember(&self, agent: &Mind, body: RememberBody) -> Result<Uuid, ApiError> {
-        self.store().remember(agent, body)
+        self.writer(agent)?.remember(agent, body)
     }
 
     fn list(&self, mind: &Mind, query: &ListQuery) -> Result<Page, ApiError> {
@@ -159,15 +192,15 @@ impl Server for BotdMem {
     }
 
     fn edit(&self, mind: &Mind, id: Uuid, body: EditBody) -> Result<Memory, ApiError> {
-        self.store().edit(mind, id, body)
+        self.writer(mind)?.edit(mind, id, body)
     }
 
     fn pin(&self, mind: &Mind, id: Uuid, pinned: bool) -> Result<Memory, ApiError> {
-        self.store().pin(mind, id, pinned)
+        self.writer(mind)?.pin(mind, id, pinned)
     }
 
     fn forget(&self, mind: &Mind, id: Uuid) -> Result<(), ApiError> {
-        self.store().forget(mind, id)
+        self.writer(mind)?.forget(mind, id)
     }
 
     fn export(&self, mind: &Mind) -> Result<Exported, ApiError> {
@@ -175,6 +208,6 @@ impl Server for BotdMem {
     }
 
     fn import(&self, mind: &Mind, body: ImportBody) -> Result<Imported, ApiError> {
-        self.store().import(mind, body)
+        self.writer(mind)?.import(mind, body)
     }
 }
