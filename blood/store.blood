@@ -1,5 +1,7 @@
 namespace memd
 
+const MAX_MARKDOWN_BYTES: u64 = 1048576
+
 @derive(std.Json)
 struct Fact {
   id: str, mind: str, content: str, recorded_at: str, updated_at: str,
@@ -77,7 +79,7 @@ fn load(dir: str, agent: str, id: str) -> Option<StoredFact> needs { std.os.Libc
   if std.sys.stat_nlink(st) != 1 || std.sys.stat_mode(st) != 0o100600 { fail Invalid {} }
   let modified = std.sys.stat_mtime(st)
   let updated = timestamp(modified.sec * 1000000000 + modified.nsec)
-  let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+  let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_MARKDOWN_BYTES)?
   // Reject unsafe paths and I/O failures above. Only decoding is local to a row.
   let text: Option<str> = try bytes.to_str()
   let .Some(file) = text else { return .None }
@@ -85,7 +87,8 @@ fn load(dir: str, agent: str, id: str) -> Option<StoredFact> needs { std.os.Libc
   row
 }
 
-fn save(dir: str, id: str, body: str) needs { std.os.Libc } fails { std.os.Errno } {
+fn save(dir: str, id: str, body: str) needs { std.os.Libc } fails { Invalid, std.os.Errno } {
+  if body.len() > MAX_MARKDOWN_BYTES { fail Invalid {} }
   std.os.replace_file_bytes_with_mode(std.bytes.of_str("$dir/$id.md"), std.bytes.of_str(body), .Synced, 0o600)?
 }
 

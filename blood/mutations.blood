@@ -6,7 +6,7 @@ fn declared_id(path: str, agent: str) -> str needs { std.os.Libc, std.sys.Fs }
     fails { std.os.Errno, Invalid, std.sys.IoError, std.Malformed } {
   let st = std.os.lstat(path)?
   if std.sys.stat_nlink(st) != 1 || std.sys.stat_mode(st) != 0o100600 { fail Invalid {} }
-  let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+  let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_MARKDOWN_BYTES)?
   let row = declared_fact(bytes.to_str()?, agent)?
   row.fact.id
 }

@@ -58,6 +58,19 @@ def check(blood, rust=None):
                         assert snapshot() == before
                 path.write_bytes(original)
                 assert call("GET", route + "?q=spoiled")["memories"][0]["id"] == bad
+            header = (f'+++\nkind = "fact"\nid = "{bad}"\n'
+                      'recorded_at = 2026-01-01T00:00:00Z\n')
+            for pin, method in (("", "PUT"), ("pinned = true\n", "DELETE")):
+                prefix = (header + pin + "+++\n").encode()
+                full = prefix + b"x" * (1048575 - len(prefix)) + b"\n"
+                path.write_bytes(full)
+                assert call(method, route + "/" + bad + "/pin", 500)["error"]["code"] == "internal"
+                assert path.read_bytes() == full, path.stat().st_size
+                row = call("GET", route + "/" + bad)
+                assert row in call("GET", route)["memories"]
+            path.write_bytes(full[:-2] + b"\n")
+            assert not call("DELETE", route + "/" + bad + "/pin")["pinned"]
+            assert path.stat().st_size == 1048576
             path.chmod(0o644)
             assert call("GET", route, 500)["error"]["code"] == "internal"
             assert call("POST", "/v1/prime", 500, event={"text": "orchard"})["error"]["code"] == "internal"
