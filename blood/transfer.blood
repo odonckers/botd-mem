@@ -107,7 +107,7 @@ fn import_files(dir: str, agent: str, body: str, obj: std.json.Cursor) -> Reply
   // Verify the entire active set before using a UUID as a destination.
   let unchanged = Set.new<str>()
   if !accepted.is_empty() {
-    for entry in std.sys.Fs.list(dir)? {
+    for entry in mutation_entries(dir)? {
       if entry.name.starts_with(".") || !std.text.lower(entry.name).ends_with(".md") { continue }
       let id = entry.name[0..entry.name.len()-3].clone()
       if entry.name != "$id.md" { fail Invalid {} }
